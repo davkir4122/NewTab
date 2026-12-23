@@ -4,8 +4,8 @@
 import * as store from './store.js';
 
 // ---- Fill these in after creating the product on Gumroad ----
-export const PRODUCT_ID = '';              // Gumroad → product → Content → License key → product_id
-export const BUY_URL = 'https://gumroad.com/'; // the product's page, e.g. https://dave.gumroad.com/l/ridgeline-pro
+export const PRODUCT_ID = 'FlUnWfK1itVvPL3O1ho7YA==';
+export const BUY_URL = 'https://davkir.gumroad.com/l/oikmqr';
 export const PRICE_LABEL = '$3 once';
 
 const KEY = 'pro:licence';
