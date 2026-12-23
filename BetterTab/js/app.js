@@ -2873,7 +2873,7 @@ async function showUpdate({ again = false } = {}) {
     <p class="upd-sub"></p>
     <div class="upd-bar" hidden><span></span></div>
     <div class="upd-btns">${inPlace ? '<button type="button" class="upd-btn primary wide" data-k="go">Update now</button>' : ''}<a class="upd-btn" target="_blank" rel="noopener" data-k="notes">What’s new</a><a class="upd-btn${inPlace ? '' : ' primary'}" target="_blank" rel="noopener" data-k="dl">Download</a></div>`;
-  el.querySelector('.upd-title').textContent = `BetterTab ${rel.version}`;
+  el.querySelector('.upd-title').textContent = `Ridgeline Tab ${rel.version}`;
   el.querySelector('.upd-ver').textContent = appVersion ? `You have ${appVersion}` : '';
   el.querySelector('.upd-sub').textContent = NOTE_SUB(inPlace);
   el.querySelector('[data-k="notes"]').href = rel.notes;
@@ -2923,7 +2923,7 @@ async function sayUpdated() {
   el.className = 'upd-note upd-done';
   el.setAttribute('role', 'status');
   el.innerHTML = `<div class="upd-top"><img class="upd-logo" src="assets/icon48.png" alt=""><div class="upd-titles"><span class="upd-kicker upd-ok">Updated</span><b class="upd-title"></b><span class="upd-ver">Your settings, notes and wallpapers are all here.</span></div></div>`;
-  el.querySelector('.upd-title').textContent = `BetterTab ${v}`;
+  el.querySelector('.upd-title').textContent = `Ridgeline Tab ${v}`;
   document.body.append(el);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
   setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 400); }, 5000);
