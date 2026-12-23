@@ -16,6 +16,7 @@ import { loadGoogleAccounts } from './google-widget.js';
 import { checkForUpdate, dismissUpdate, currentVersion, REPO } from './updates.js';
 import { canUpdateInPlace, installUpdate, forgetFolder, folderName, JUST_UPDATED } from './updater.js';
 import { pictureColors, clockFillFor, swatchBg, BASE_SWATCHES } from './palette.js';
+import { isPro, isProNow, activate, deactivate, proEmail, onProChange, BUY_URL, PRICE_LABEL } from './pro.js';
 
 // Built-in Notes app: a tile like any other, opening the notes overlay (newtab.html#notes).
 const NOTES_URL = new URL('newtab.html#notes', location.href).href;
@@ -1420,6 +1421,7 @@ const ICON = {
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l4.5 4.5"/></svg>',
   bar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="14" width="18" height="6" rx="2.5"/><rect x="5" y="4" width="5" height="5" rx="1.5"/><rect x="14" y="4" width="5" height="5" rx="1.5"/></svg>',
+  star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
   watch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2.5"/><path d="M10 9l4 2-4 2z" fill="currentColor"/><path d="M8 20h8" stroke-linecap="round"/></svg>',
   weather: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8" r="3"/><path d="M8.5 2.5v1M3 8h1M4.6 4.1l.7.7"/><path d="M8 19h9.5a3.5 3.5 0 0 0 .3-7 5 5 0 0 0-9.6 1.2A2.9 2.9 0 0 0 8 19z"/></svg>',
   modes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="16" cy="12" r="3" fill="currentColor"/></svg>',
@@ -1433,6 +1435,15 @@ const typeSlider = (key, label, min, max, step, format) => ({
 
 // ---- The settings, by section. Add new settings here. ----
 const SETTINGS = [
+  {
+    id: 'pro',
+    title: 'Pro',
+    icon: ICON.star,
+    summary: () => (isProNow() ? 'Unlocked, thank you!' : `Extra wallpapers and the 3D engine · ${PRICE_LABEL}`),
+    items: [
+      { type: 'custom', render: (el) => { el.innerHTML = '<div class="pro-box" id="proBox"></div>'; }, refresh: () => renderProBox() },
+    ],
+  },
   {
     id: 'wallpaper',
     title: 'Wallpaper',
@@ -1946,6 +1957,9 @@ const BUILTINS = {
   glen: { name: 'Glen', bg: 'assets/wallpaper-glen.jpg', fg: 'assets/wallpaper-glen-fg.webp', thumb: 'assets/wallpaper-glen-thumb.jpg', clockTop: 13.5, clockFade: 20 },
   mist: { name: 'Mist', bg: 'assets/wallpaper-mist.jpg', fg: 'assets/wallpaper-mist-fg.webp', thumb: 'assets/wallpaper-mist-thumb.jpg', clockTop: 10, clockFade: 20 },
 };
+// Pro-only built-ins: shown locked until Pro is unlocked.
+const PRO_WALLS = new Set(['glen', 'mist']);
+const lockedWall = (id) => PRO_WALLS.has(id) && !isProNow();
 const DEFAULT_CLOCK_TOP = 14; // vh
 let currentWallRec = null;    // the saved record of the wallpaper on screen (null = built-in)
 
@@ -2143,6 +2157,7 @@ function replayClockEntrance() {
 // rise: wallpaper choice only. The clock keeps its old look until the crossfade, then rises in.
 async function applyWallpaper(onShow, { rise = false } = {}) {
   let id = profile().wallpaper || 'builtin';
+  if (lockedWall(id)) id = 'builtin';
   let pick = BUILTINS[id] || BUILTINS.builtin, urls = [];
   let rec = null;
   if (!BUILTINS[id]) {
@@ -2231,6 +2246,11 @@ async function renderWallGrid() {
     const im = document.createElement('img'); im.src = it.thumb; im.alt = '';
     const nm = document.createElement('span'); nm.className = 'wi-name'; nm.textContent = it.name;
     b.append(im, nm);
+    if (lockedWall(it.id)) {
+      b.classList.add('wi-locked');
+      const pro = document.createElement('span'); pro.className = 'wi-pro'; pro.textContent = 'PRO';
+      b.append(pro);
+    }
     if (it.mine) {
       const x = document.createElement('span');
       x.className = 'wi-x'; x.title = 'Delete';
@@ -2251,6 +2271,7 @@ async function renderWallGrid() {
       b.append(x);
     }
     b.addEventListener('click', () => {
+      if (lockedWall(it.id)) { askPro('The Glen and Mist wallpapers come with Pro.'); return; }
       useWallpaper(it.id);
       grid.querySelectorAll('.wall-item').forEach((el) => el.setAttribute('aria-checked', String((profile().wallpaper || 'builtin') === it.id && el === b)));
     });
@@ -2303,6 +2324,15 @@ let engineBusy = false;
 async function renderEngineRow() {
   const box = $('#engineActions'), sub = $('#engineSub');
   if (engineBusy) return;
+  if (!isProNow()) {
+    $('#engineState').textContent = 'Pro';
+    sub.textContent = 'Turn your own photos into wallpapers with the clock behind the scene. Part of Pro.';
+    box.innerHTML = '';
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn primary sm'; b.textContent = 'Unlock Pro';
+    b.addEventListener('click', () => askPro('The 3D Wallpaper Engine comes with Pro.'));
+    box.append(b);
+    return;
+  }
   const installed = await engineInstalled();
   $('#engineState').textContent = installed ? 'Installed' : 'Not installed';
   box.innerHTML = '';
@@ -2338,11 +2368,56 @@ async function renderEngineRow() {
   }
 }
 
+/* ============================ Pro ============================ */
+
+function renderProBox() {
+  const box = $('#proBox');
+  if (!box) return;
+  box.innerHTML = '';
+  if (isProNow()) {
+    const p = document.createElement('p'); p.className = 's-hint';
+    p.textContent = `Pro is unlocked${proEmail() ? ' for ' + proEmail() : ''}. Thanks for supporting it.`;
+    const off = document.createElement('button'); off.type = 'button'; off.className = 'btn ghost sm'; off.textContent = 'Remove key from this computer';
+    off.addEventListener('click', async () => { await deactivate(); });
+    box.append(p, off);
+    return;
+  }
+  const p = document.createElement('p'); p.className = 's-hint';
+  p.textContent = `Pro adds the Glen and Mist wallpapers and the 3D Wallpaper Engine, and keeps this extension going. ${PRICE_LABEL}, yours for good, on up to 5 computers.`;
+  const buy = document.createElement('a'); buy.className = 'btn primary sm'; buy.href = BUY_URL; buy.target = '_blank'; buy.rel = 'noopener'; buy.textContent = `Get Pro · ${PRICE_LABEL}`;
+  const row = document.createElement('div'); row.className = 'pro-row';
+  const inp = document.createElement('input'); inp.type = 'text'; inp.placeholder = 'Paste your licence key'; inp.className = 'pro-key'; inp.spellcheck = false;
+  const go = document.createElement('button'); go.type = 'button'; go.className = 'btn sm'; go.textContent = 'Unlock';
+  const msg = document.createElement('p'); msg.className = 's-hint pro-msg';
+  go.addEventListener('click', async () => {
+    go.disabled = true; go.textContent = 'Checking…'; msg.textContent = '';
+    const r = await activate(inp.value);
+    go.disabled = false; go.textContent = 'Unlock';
+    if (!r.ok) msg.textContent = r.reason;
+  });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+  row.append(inp, go);
+  box.append(p, buy, row, msg);
+}
+
+async function askPro(why) {
+  const yes = await uiConfirm({ title: 'Unlock Pro', message: `${why} ${PRICE_LABEL}, yours for good. After buying, paste your licence key in Settings → Pro.`, confirmLabel: 'Get Pro' });
+  if (yes) window.open(BUY_URL, '_blank', 'noopener');
+}
+
+onProChange(() => {
+  renderProBox();
+  if ($('#wallGrid')) renderWallGrid();
+  if ($('#engineActions')) renderEngineRow();
+  applyWallpaper();
+});
+
 /* ============================ engine overlay ============================ */
 
 const engineOverlay = $('#engineOverlay');
 const engineFrame = $('#engineFrame');
 function openEngine() {
+  if (!isProNow()) { askPro('The 3D Wallpaper Engine comes with Pro.'); return; }
   closeSettings();
   setDrawer(false);
   engineFrame.src = 'engine.html?overlay=1';
@@ -2855,6 +2930,7 @@ async function sayUpdated() {
 }
 
 async function boot() {
+  await isPro().catch(() => false);
   store.remove('watch:youtube'); // Keep watching no longer supports YouTube
   store.remove('gacc:seen');     // the old Gmail-page account list (accounts now come from Gmail's feed)
   const got = await store.get('state');

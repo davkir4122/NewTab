@@ -7,7 +7,7 @@
 import * as store from './store.js';
 import { note } from './quiet-errors.js';
 
-export const REPO = 'rahul-codes-insta/better-tab';
+export const REPO = 'davkir4122/NewTab';
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const PAGES = `https://github.com/${REPO}/releases`;
 // The zip this repository publishes. v1 installs whichever asset is named like a zip and
@@ -79,6 +79,8 @@ async function latestRelease() {
  * Asks GitHub at most once a day unless force is set (Settings → About → Check now).
  */
 export async function checkForUpdate({ force = false, ignoreDismissed = false } = {}) {
+  // A Chrome Web Store install updates itself (its manifest gets an update_url): nothing to check.
+  if (globalThis.chrome?.runtime?.getManifest?.().update_url) return null;
   const got = await store.get([KEY, DISMISSED]);
   // The saved record is only trusted if it looks right and was saved in the last day (a date in
   // the future, or anything odd, means it didn't come from here: ask GitHub again).
