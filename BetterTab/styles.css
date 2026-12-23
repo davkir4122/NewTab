@@ -2889,3 +2889,13 @@ body.clock-fade-off:not(.clock-mini) .clock { -webkit-mask-image: none; mask-ima
 .bt-recover-btns { display: flex; gap: 8px; justify-content: flex-end; }
 .bt-recover-btns button { padding: 8px 14px; border-radius: 999px; border: 0; cursor: pointer; font: 600 13px Inter, system-ui, sans-serif; color: #fff; background: rgba(255,255,255,.12); }
 .bt-recover-btns button.primary { background: #fff; color: #111; }
+
+/* ---- Pro ---- */
+.wall-item.wi-locked img { filter: saturate(.6) brightness(.75); }
+.wall-item .wi-pro { position: absolute; top: 6px; left: 6px; padding: 2px 6px; border-radius: 6px; font: 700 9.5px/1.4 Inter, system-ui, sans-serif; letter-spacing: .06em; color: #0d1214; background: #ffd56b; }
+.pro-box { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.pro-box a.btn { text-decoration: none; }
+.pro-row { display: flex; gap: 8px; width: 100%; }
+.pro-key { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: inherit; font: 500 13px Inter, system-ui, sans-serif; }
+.pro-msg:empty { display: none; }
+.pro-msg { color: #ff9a8f; }
