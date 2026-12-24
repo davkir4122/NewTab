@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Ridgeline Tab",
+  "version": "2.0.0",
+  "description": "A calm new tab: a big clock tucked behind the mountains, your apps in a dock, search, notes and weather.",
+  "minimum_chrome_version": "116",
+  "background": {
+    "service_worker": "js/background.js"
+  },
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "favicon",
+    "alarms",
+    "offscreen",
+    "declarativeNetRequest"
+  ],
+  "optional_permissions": [
+    "tabs",
+    "identity"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "icons": {
+    "16": "assets/icon16.png",
+    "32": "assets/icon32.png",
+    "48": "assets/icon48.png",
+    "128": "assets/icon128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  }
+}
