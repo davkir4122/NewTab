@@ -1,4 +1,5 @@
 // Pomodoro, quick capture, calendar, calendar agenda, and the day weather card.
+import { askHosts } from './perms.js';
 import { uiConfirm } from './ui-dialog.js';
 import * as store from './store.js';
 import { openNotes, listNotes, titleOf, snippetOf, when, NOTES_LOGO } from './notes.js';
@@ -679,6 +680,11 @@ export const extraWidgets = {
           const url = input.value.trim().replace(/^webcal:/i, 'https:');
           if (!/^https:\/\//i.test(url)) { hint.textContent = 'Paste the full address, starting with https://'; hint.classList.add('err'); return; }
           go.disabled = true; go.textContent = 'Checking…';
+          if (!(await askHosts(url))) {
+            go.disabled = false; go.textContent = d.url ? 'Save' : 'Connect';
+            hint.textContent = 'Allow access to that calendar’s site to show its events.'; hint.classList.add('err');
+            return;
+          }
           icsCache.delete(url);
           try { await loadEvents(url); } catch {
             go.disabled = false; go.textContent = d.url ? 'Save' : 'Connect';
@@ -788,6 +794,11 @@ export const extraWidgets = {
           const name = input.value.trim().replace(/^@/, '').replace(/^https?:\/\/github\.com\//i, '').split(/[/?#]/)[0];
           if (!/^[a-z\d](?:[a-z\d-]{0,38})$/i.test(name)) { hint.textContent = 'That doesn’t look like a GitHub username.'; hint.classList.add('err'); return; }
           go.disabled = true; go.textContent = 'Checking…';
+          if (!(await askHosts('https://github.com/'))) {
+            go.disabled = false; go.textContent = 'Show';
+            hint.textContent = 'Allow access to github.com to show the contribution graph.'; hint.classList.add('err');
+            return;
+          }
           try { await loadContrib(name, true); } catch (e) {
             go.disabled = false; go.textContent = 'Show';
             hint.textContent = e.message; hint.classList.add('err');

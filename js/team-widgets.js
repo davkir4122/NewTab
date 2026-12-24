@@ -4,6 +4,7 @@
 // sizes 2×4 / 4×2 / 4×4, and an own "Default" theme. Sign-in details are kept under
 // 'gitlab:auth' and 'jira:auth' in this browser's storage only (left out of backups);
 // every widget of that kind shares them.
+import { askHosts } from './perms.js';
 import * as store from './store.js';
 
 const I = {
@@ -330,6 +331,11 @@ export const teamWidgets = {
             if (!h) { hint.textContent = 'That address doesn’t look right.'; hint.classList.add('err'); return; }
             if (!t) { hint.textContent = 'Paste your access token.'; hint.classList.add('err'); return; }
             go.disabled = true; go.textContent = 'Checking…';
+            if (!(await askHosts(h))) {
+              go.disabled = false; go.textContent = auth ? 'Save' : 'Connect';
+              hint.textContent = 'Allow access to your GitLab site to connect.'; hint.classList.add('err');
+              return;
+            }
             try {
               const user = await gl({ host: h, token: t }, '/user');
               await setAuth('gitlab:auth', { host: h, token: t, user: { username: user.username, name: user.name, id: user.id } });
@@ -443,6 +449,10 @@ export const teamWidgets = {
             if (!e.includes('@')) return fail('Add the email you use for Jira.');
             if (!t) return fail('Paste your API token.');
             go.disabled = true; go.textContent = 'Checking…';
+            if (!(await askHosts(origin))) {
+              go.disabled = false; go.textContent = auth ? 'Save' : 'Connect';
+              return fail('Allow access to your Jira site to connect.');
+            }
             try {
               const me = await jira({ site: origin, email: e, token: t }, '/rest/api/3/myself');
               await setAuth('jira:auth', { site: origin, email: e, token: t, me: { accountId: me.accountId, displayName: me.displayName } });

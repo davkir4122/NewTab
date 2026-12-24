@@ -1,28 +1,34 @@
-// "Update now": installs a new release straight from GitHub, for BetterTab loaded with
+// "Update now": installs a new release straight from GitHub, for Ridgeline Tab loaded with
 // "Load unpacked" (the browser doesn't update those by itself).
 //
-//  1. The first time, you pick the BetterTab folder and allow BetterTab to edit it (browsers never
+//  1. The first time, you pick the Ridgeline Tab folder and allow Ridgeline Tab to edit it (browsers never
 //     let a page change files without that). The folder is remembered; the browser may ask to
 //     allow editing again on a later update.
 //  2. The release's zip is downloaded from GitHub and unpacked here, in the browser.
 //  3. Its files are written into a staging folder. Only once that write finishes are they swapped
 //     into the live folder (manifest.json last). A failed update leaves the installed files as they were.
-//     Then BetterTab reloads itself.
+//     Then Ridgeline Tab reloads itself.
 //
 // Your settings, notes and wallpapers live in the browser, not the folder, so they stay.
-// Safety checks: the folder must be the BetterTab that's running (same name and version), it must
-// not be a code project (no .git), and the zip must hold BetterTab at the release's version.
+// Safety checks: the folder must be the Ridgeline Tab that's running (same name and version), it must
+// not be a code project (no .git), and the zip must hold Ridgeline Tab at the release's version.
 //
 // Not for a store install: the Chrome Web Store doesn't allow extensions to replace their own code.
 import { unzip } from './unzip.js';
 import { compareVersions, currentVersion, freshRelease, isReleaseZip } from './updates.js';
 import * as store from './store.js';
+import { ask } from './perms.js';
+
+// GitHub serves release files from these hosts. Asked for (optional access) when you press Update now.
+const DOWNLOAD_HOSTS = ['https://github.com/*', 'https://objects.githubusercontent.com/*', 'https://release-assets.githubusercontent.com/*'];
+// A Chrome Web Store install updates itself through the store (its manifest has an update_url).
+export const isStoreInstall = () => !!globalThis.chrome?.runtime?.getManifest?.().update_url;
 
 const DB = 'bettertab-updater', STORE = 'handles', KEY = 'folder';
 export const JUST_UPDATED = 'upd:just';
 
 /** True where "Update now" can work: an extension page in a browser with folder access. */
-export const canUpdateInPlace = () => typeof window.showDirectoryPicker === 'function' && !!globalThis.chrome?.runtime?.reload;
+export const canUpdateInPlace = () => typeof window.showDirectoryPicker === 'function' && !!globalThis.chrome?.runtime?.reload && !isStoreInstall();
 
 /* ---------- the remembered folder (a handle kept in IndexedDB) ---------- */
 function db() {
@@ -54,17 +60,17 @@ async function hasEntry(dir, name) {
   try { await dir.getFileHandle(name); return true; } catch { return false; }
 }
 
-/** Is this the folder the running BetterTab is loaded from? Throws a message for the person if not. */
+/** Is this the folder the running Ridgeline Tab is loaded from? Throws a message for the person if not. */
 async function checkFolder(dir) {
-  if (await hasEntry(dir, '.git')) throw new Error('That folder is a code project (it has .git). Update it with git instead, or pick the folder you installed BetterTab from.');
+  if (await hasEntry(dir, '.git')) throw new Error('That folder is a code project (it has .git). Update it with git instead, or pick the folder you installed Ridgeline Tab from.');
   let m = null;
   try { m = JSON.parse(await readText(dir, 'manifest.json')); } catch { /* not readable */ }
-  if (!m || m.name !== 'BetterTab') throw new Error('That isn’t the BetterTab folder. Pick the folder that has BetterTab’s manifest.json in it.');
+  if (!m || m.name !== 'Ridgeline Tab') throw new Error('That isn’t the Ridgeline Tab folder. Pick the folder that has Ridgeline Tab’s manifest.json in it.');
   const mine = await currentVersion();
-  if (compareVersions(m.version, mine) !== 0) throw new Error(`That folder has BetterTab ${m.version}, but ${mine} is running. Pick the folder BetterTab is loaded from (see Details on the extensions page).`);
+  if (compareVersions(m.version, mine) !== 0) throw new Error(`That folder has Ridgeline Tab ${m.version}, but ${mine} is running. Pick the folder Ridgeline Tab is loaded from (see Details on the extensions page).`);
 }
 
-/** The BetterTab folder, with permission to edit it. Must start from a click (the browser asks).
+/** The Ridgeline Tab folder, with permission to edit it. Must start from a click (the browser asks).
     beforePick: shown before the folder picker opens (says which folder to choose); false cancels. */
 async function folderToUpdate(beforePick) {
   let dir = await savedFolder();
@@ -99,7 +105,7 @@ async function download(url, onProgress) {
   return new Blob(parts).arrayBuffer();
 }
 
-/** The zip's files with its top folder ("BetterTab/…") taken off. */
+/** The zip's files with its top folder ("Ridgeline Tab/…") taken off. */
 export function stripTop(files) {
   const names = [...files.keys()];
   const top = names.length && names.every((n) => n.includes('/')) ? names[0].split('/')[0] + '/' : '';
@@ -111,7 +117,7 @@ export function stripTop(files) {
 const STAGING = '.bettertab-staging';
 const BACKUP = '.bettertab-backup';
 
-/** Path segments inside the BetterTab folder, or null when the path could leave it. */
+/** Path segments inside the Ridgeline Tab folder, or null when the path could leave it. */
 function partsOf(path) {
   const parts = String(path).split('/').filter(Boolean);
   if (!parts.length || parts.some((p) => p === '.' || p === '..')) return null;
@@ -197,14 +203,14 @@ export async function commitFiles(dir, files, onProgress) {
   await discard(dir, STAGING);
   await discard(dir, BACKUP);
   const staging = await dir.getDirectoryHandle(STAGING, { create: true });
-  const leftAsItWas = 'The update didn’t finish writing. Installed BetterTab was left as it was.';
+  const leftAsItWas = 'The update didn’t finish writing. Installed Ridgeline Tab was left as it was.';
   try {
     await writeFiles(staging, files, (f) => onProgress?.(f * 0.85));
     const staged = await readText(staging, 'manifest.json');
     const expected = files.has('manifest.json') ? new TextDecoder().decode(files.get('manifest.json')) : '';
     let parsed = null;
     try { parsed = JSON.parse(staged); } catch { /* checked below */ }
-    if (!staged || staged !== expected || !parsed || parsed.name !== 'BetterTab') throw new Error(leftAsItWas);
+    if (!staged || staged !== expected || !parsed || parsed.name !== 'Ridgeline Tab') throw new Error(leftAsItWas);
   } catch (err) {
     await discard(dir, STAGING);
     if (err instanceof Error && err.message === leftAsItWas) throw err;
@@ -236,10 +242,10 @@ export async function commitFiles(dir, files, onProgress) {
     } catch {
       undone = false;
     }
-    if (!undone) throw new Error('The update stopped halfway and could not be undone. Download BetterTab.zip and replace the folder by hand.');
+    if (!undone) throw new Error('The update stopped halfway and could not be undone. Download RidgelineTab.zip and replace the folder by hand.');
     await discard(dir, STAGING);
     await discard(dir, BACKUP);
-    throw new Error('The update didn’t finish installing. Installed BetterTab was left as it was.');
+    throw new Error('The update didn’t finish installing. Installed Ridgeline Tab was left as it was.');
   }
   await discard(dir, STAGING).catch(() => {});
   await discard(dir, BACKUP).catch(() => {});
@@ -248,18 +254,20 @@ export async function commitFiles(dir, files, onProgress) {
 /**
  * Install release rel ({ version, download }). onStep(text, fraction) reports progress
  * (fraction 0–1 of the whole update, or null while waiting on you).
- * Resolves just before BetterTab reloads itself; throws an Error with a message for the person.
+ * Resolves just before Ridgeline Tab reloads itself; throws an Error with a message for the person.
  */
 export async function installUpdate(rel, onStep = () => {}, { beforePick } = {}) {
-  if (!canUpdateInPlace()) throw new Error('This browser can’t update BetterTab in place. Use Download instead.');
+  if (!canUpdateInPlace()) throw new Error('This browser can’t update Ridgeline Tab in place. Use Download instead.');
+  // Called straight from the click, so Chrome can show its prompt: access to GitHub's download hosts.
+  if (!(await ask({ origins: DOWNLOAD_HOSTS }))) throw new Error('Ridgeline Tab needs access to GitHub to download the update. Use Download instead.');
   // Never install from a saved record (it could have come from an imported file): ask GitHub now,
   // and only accept a zip from this repository's own releases.
   onStep('Checking GitHub…', null);
   rel = await freshRelease().catch(() => null);
   if (!rel) throw new Error('Couldn’t reach GitHub to check the release. Try again in a moment.');
-  if (!isReleaseZip(rel.download)) throw new Error('This release has no BetterTab zip to install. Use Download instead.');
+  if (!isReleaseZip(rel.download)) throw new Error('This release has no Ridgeline Tab zip to install. Use Download instead.');
   if (compareVersions(rel.version, await currentVersion()) <= 0) throw new Error('You already have the latest version.');
-  onStep('Choose your BetterTab folder…', null);
+  onStep('Choose your Ridgeline Tab folder…', null);
   const dir = await folderToUpdate(beforePick);
   onStep('Downloading…', 0);
   const buf = await download(rel.download, (f) => onStep(`Downloading… ${Math.round(f * 100)}%`, f * 0.7));
@@ -267,8 +275,8 @@ export async function installUpdate(rel, onStep = () => {}, { beforePick } = {})
   const files = stripTop(await unzip(buf));
   let m = null;
   try { m = JSON.parse(new TextDecoder().decode(files.get('manifest.json'))); } catch { /* checked below */ }
-  if (!m || m.name !== 'BetterTab') throw new Error('The download isn’t a BetterTab release.');
-  if (compareVersions(m.version, await currentVersion()) <= 0) throw new Error(`The download is BetterTab ${m.version}, which isn’t newer than what you have.`);
+  if (!m || m.name !== 'Ridgeline Tab') throw new Error('The download isn’t a Ridgeline Tab release.');
+  if (compareVersions(m.version, await currentVersion()) <= 0) throw new Error(`The download is Ridgeline Tab ${m.version}, which isn’t newer than what you have.`);
   if (compareVersions(m.version, rel.version) !== 0) throw new Error('The download doesn’t match the release on GitHub. Use Download instead.');
   onStep('Installing…', 0.75);
   if (globalThis.navigator?.locks?.query) {
@@ -281,13 +289,13 @@ export async function installUpdate(rel, onStep = () => {}, { beforePick } = {})
     let disk = null;
     try { disk = JSON.parse(await readText(dir, 'manifest.json')); } catch { /* checked below */ }
     const mine = await currentVersion();
-    if (!disk || disk.name !== 'BetterTab' || compareVersions(disk.version, mine) !== 0) {
-      throw new Error('The BetterTab folder changed while this update was downloading. Try again.');
+    if (!disk || disk.name !== 'Ridgeline Tab' || compareVersions(disk.version, mine) !== 0) {
+      throw new Error('The Ridgeline Tab folder changed while this update was downloading. Try again.');
     }
     if (compareVersions(m.version, disk.version) <= 0) throw new Error('You already have the latest version.');
     await commitFiles(dir, files, (f) => onStep(`Installing… ${Math.round(f * 100)}%`, 0.75 + f * 0.25));
     await store.set({ [JUST_UPDATED]: m.version }); // the next new tab says "Updated to …"
-    onStep('Restarting BetterTab…', 1);
+    onStep('Restarting Ridgeline Tab…', 1);
     await new Promise((resolve) => setTimeout(() => { try { chrome.runtime.reload(); } finally { resolve(); } }, 600));
   });
 }

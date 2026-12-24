@@ -6,6 +6,15 @@ import {
   engineInstalled, downloadEngine, loadModelBytes, putWallpaper, removeEngine, MODEL_SIZE_MB,
 } from './wallstore.js';
 import { pictureColors, clockFillFor, swatchBg, BASE_SWATCHES } from './palette.js';
+import { isPro, BUY_URL, PRICE } from './pro.js';
+
+// The 3D Wallpaper Engine comes with Ridgeline Tab Pro.
+if (!(await isPro())) {
+  document.body.innerHTML = `<div style="position:fixed;inset:0;display:grid;place-items:center;font:500 15px Inter,system-ui,sans-serif;color:#fff;background:#0b1a1d;text-align:center;padding:24px">
+    <div><h2 style="margin:0 0 8px">The 3D Wallpaper Engine comes with Pro</h2><p style="opacity:.7;margin:0 0 16px">Unlock it in Settings → Ridgeline Tab Pro on your new tab.</p>
+    <a href="${BUY_URL}" target="_blank" rel="noopener" style="display:inline-block;padding:9px 16px;border-radius:10px;background:#fff;color:#0f1d21;text-decoration:none;font-weight:600">Unlock Pro ${PRICE}</a></div></div>`;
+  throw new Error('Pro is locked');
+}
 
 ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
 ort.env.wasm.numThreads = 1; // extension pages aren't cross-origin isolated, so no worker threads

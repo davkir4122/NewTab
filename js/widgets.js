@@ -20,6 +20,8 @@ import * as P from './pinterest.js';
 import { extraWidgets } from './widgets-more.js';
 import { teamWidgets } from './team-widgets.js';
 import { googleWidgets } from './google-widget.js';
+import { proWidgets, lockedBody } from './pro-widgets.js';
+import { isProNow, unlockButton } from './pro.js';
 import { fmtTime, use24 } from './timefmt.js';
 import { tidyHints } from './settings-ui.js';
 
@@ -646,7 +648,7 @@ export const WIDGET_TYPES = {
 /* ---------- Pinterest ---------- */
 const pinMemo = new Map(); // widget id -> last pins, so a settings change redraws instantly
 
-Object.assign(WIDGET_TYPES, extraWidgets, teamWidgets, googleWidgets);
+Object.assign(WIDGET_TYPES, extraWidgets, teamWidgets, googleWidgets, proWidgets);
 
 WIDGET_TYPES.pinterest = {
   name: 'Pinterest',
@@ -663,11 +665,12 @@ WIDGET_TYPES.pinterest = {
     let slide = 0;
     let note = '';
 
-    const message = (text, action) => {
+    const message = (text, action, onClick) => {
       box.innerHTML = `<div class="pn-msg">${action ? `<span class="pn-logo">${ICONS.pin}</span>` : ''}<p></p>${action ? '<button type="button"></button>' : ''}</div>`;
       box.querySelector('p').textContent = text;
-      if (action) { const b = box.querySelector('button'); b.textContent = action; b.addEventListener('click', () => api.connect?.()); }
+      if (action) { const b = box.querySelector('button'); b.textContent = action; b.addEventListener('click', () => (onClick ? onClick() : api.connect?.())); }
     };
+    const needAccess = () => message('Allow Ridgeline Tab to read Pinterest to show these pins.', 'Allow Pinterest access', async () => { if (await P.askAccess()) load(true); });
 
     function draw() {
       if (!pins.length) return;
@@ -709,12 +712,14 @@ WIDGET_TYPES.pinterest = {
       let feeds;
       if (d.source === 'account') {
         if (!(await P.isSignedIn())) return message('Sign in to Pinterest to see new pins from people you follow.', 'Connect Pinterest');
+        if (!(await P.hasAccess())) return needAccess();
         try { feeds = await P.accountFeeds({ force }); } catch (e) { return message(e.message || 'Couldn’t reach Pinterest.', 'Settings'); }
         if (!feeds.length) return message('You don’t follow anyone on Pinterest yet, so there are no new pins to show.');
       } else {
         feeds = (d.links || []).map(P.toFeed).filter(Boolean);
         if (!feeds.length) return message('Fresh pins from the boards and people you like.', 'Connect Pinterest');
       }
+      if (!(await P.hasAccess())) return needAccess();
       if (!pins.length) box.innerHTML = `<div class="pn-grid loading" style="--cols:3">${'<span class="pn-pin"></span>'.repeat(6)}</div>`;
       const { pins: got, failed } = await P.loadPins(feeds, { max: 24, force });
       if (!body.isConnected) return;
@@ -832,7 +837,7 @@ async function accountEditor(box, w, changed, redraw) {
   const auth = await P.getAuth();
   box.innerHTML = '';
   if (!P.canSignIn()) {
-    box.innerHTML = '<p class="pn-hint">Sign-in works when BetterTab runs as a Chrome extension.</p>';
+    box.innerHTML = '<p class="pn-hint">Sign-in works when Ridgeline Tab runs as a Chrome extension.</p>';
     return;
   }
   if (auth.token) {
@@ -1317,6 +1322,13 @@ export function createWidgetLayer({ layer, getList, save, getBounds, getSettings
     el.innerHTML = `<header class="w-head" title="Drag to move (or press and hold anywhere) · Right-click for settings"><span class="w-icon">${type.icon}</span><span class="w-name"></span><span class="w-count"></span></header><div class="w-body"></div>`;
     el.querySelector('.w-name').textContent = w.data.title || type.name;
     const count = el.querySelector('.w-count');
+    // A Pro widget while Pro is locked: a small card with the unlock button, and its data kept.
+    if (type.pro && !isProNow()) {
+      el.classList.add('w-locked');
+      lockedBody(el.querySelector('.w-body'), type, { onUnlock: () => unlockButton() });
+      enableDrag(el, w);
+      return el;
+    }
     type.mount(el.querySelector('.w-body'), w, {
       save, settings: getSettings, apps,
       setCount: (t) => { count.textContent = t; },
@@ -1332,7 +1344,7 @@ export function createWidgetLayer({ layer, getList, save, getBounds, getSettings
   }
 
   async function remove(w) {
-    const hasData = w.type === 'todo' && w.data.items?.length;
+    const hasData = (w.type === 'todo' || w.type === 'goals') && w.data.items?.length;
     if (hasData && !(await uiConfirm({ title: 'Remove this widget?', message: 'Its tasks are removed too.', confirmLabel: 'Remove', danger: true }))) return;
     const list = getList();
     list.splice(list.indexOf(w), 1);
@@ -1367,6 +1379,7 @@ export function createWidgetLayer({ layer, getList, save, getBounds, getSettings
   const canEdit = (type) => !!(type?.connect || type?.settings || type?.editFocus);
   function openConnect(w, at = null) {
     const type = WIDGET_TYPES[w.type];
+    if (type?.pro && !isProNow()) return; // locked: nothing to set until Pro is unlocked
     // Nothing to set: Settings just puts you in the widget (e.g. a sticky note's text).
     if (!type?.connect && !type?.settings) {
       closeMenu();
@@ -2023,7 +2036,7 @@ export function createWidgetLayer({ layer, getList, save, getBounds, getSettings
       + colors.map(([c, name]) => `<button type="button" role="radio" data-act="color" data-color="${c}" title="${name}" aria-label="${name}" aria-checked="${(w.data.color || colors[0][0]) === c}" style="--sw:${c}"></button>`).join('')
       + '</div><hr>' : '';
     ctxMenu.innerHTML = swatches + (folderFull ? '<button type="button" role="menuitem" data-act="add-app">Add app</button><hr>' : '')
-      + (canEdit(WIDGET_TYPES[w.type]) ? '<button type="button" role="menuitem" data-act="edit">Settings</button>' : '')
+      + (canEdit(WIDGET_TYPES[w.type]) && !(WIDGET_TYPES[w.type]?.pro && !isProNow()) ? '<button type="button" role="menuitem" data-act="edit">Settings</button>' : '')
       + '<button type="button" role="menuitem" data-act="settings">Appearance</button>' + moveItem
       + '<hr><button type="button" role="menuitem" data-act="remove" class="danger">Remove widget</button>';
     if (others.length === 1) ctxMenu.querySelector('[data-act="mode"]').textContent = `Move to ${others[0].name}`;

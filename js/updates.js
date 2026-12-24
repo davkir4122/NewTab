@@ -1,4 +1,4 @@
-// "A new version is out": once a day BetterTab asks GitHub for the latest release and, when it's
+// "A new version is out": once a day Ridgeline Tab asks GitHub for the latest release and, when it's
 // newer than the version installed, the new tab shows a small notice with What's new and Download.
 // It can only tell you: an extension loaded with "Load unpacked" isn't updated by the browser.
 //
@@ -7,19 +7,19 @@
 import * as store from './store.js';
 import { note } from './quiet-errors.js';
 
-export const REPO = 'rahul-codes-insta/better-tab';
+export const REPO = 'davkir4122/NewTab';
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const PAGES = `https://github.com/${REPO}/releases`;
 // The zip this repository publishes. v1 installs whichever asset is named like a zip and
-// listed first; that release file is BetterTab.zip. Ask for it by name so a second zip
+// listed first; that release file is RidgelineTab.zip. Ask for it by name so a second zip
 // uploaded ahead of it is not what gets installed.
-export const RELEASE_ZIP = 'BetterTab.zip';
+export const RELEASE_ZIP = 'RidgelineTab.zip';
 const zipFileName = (u) => {
   try { return new URL(u).pathname.split('/').pop().toLowerCase(); } catch { return ''; }
 };
-// Update now installs only BetterTab.zip from this repository's own releases, never another address.
+// Update now installs only RidgelineTab.zip from this repository's own releases, never another address.
 export const isReleaseZip = (u) => typeof u === 'string' && u.startsWith(`${PAGES}/download/`) && zipFileName(u) === RELEASE_ZIP.toLowerCase();
-/** The BetterTab.zip download on a GitHub release, or null when that asset isn't there. */
+/** The RidgelineTab.zip download on a GitHub release, or null when that asset isn't there. */
 export function pickReleaseZip(assets) {
   const want = RELEASE_ZIP.toLowerCase();
   for (const a of assets || []) {
@@ -34,7 +34,7 @@ function clean(rel) {
   if (!rel || typeof rel !== 'object' || !VERSION.test(String(rel.version || ''))) return null;
   return {
     version: String(rel.version),
-    title: String(rel.title || `BetterTab ${rel.version}`).slice(0, 80),
+    title: String(rel.title || `Ridgeline Tab ${rel.version}`).slice(0, 80),
     notes: isReleasePage(rel.notes) ? rel.notes : PAGES,
     download: isReleaseZip(rel.download) ? rel.download : (isReleasePage(rel.download) ? rel.download : PAGES),
   };
@@ -61,6 +61,8 @@ export function compareVersions(a, b) {
 }
 
 async function latestRelease() {
+  // A Chrome Web Store install updates itself (its manifest gets an update_url): nothing to check.
+  if (globalThis.chrome?.runtime?.getManifest?.().update_url) return null;
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 10000);
   try {

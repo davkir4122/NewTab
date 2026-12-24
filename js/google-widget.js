@@ -2,11 +2,16 @@
 // …). Click one to open its inbox.
 //
 // Found through Gmail's inbox feed (mail.google.com/mail/u/N/feed/atom), read with the browser's
-// own Gmail sign-in: it says which email is signed in at each number. BetterTab asks /u/0, /u/1,
+// own Gmail sign-in: it says which email is signed in at each number. Ridgeline Tab asks /u/0, /u/1,
 // … until a number isn't signed in. No password or token is involved, and the list is kept only
 // on this computer ('gacc:list', left out of backups).
 import * as store from './store.js';
 import { note } from './quiet-errors.js';
+import { askHosts, hasHosts } from './perms.js';
+
+// Reading Gmail's feed needs optional access to mail.google.com, asked for from the widget.
+const GMAIL_SITE = 'https://mail.google.com/';
+export const gmailAccess = () => hasHosts(GMAIL_SITE);
 
 const CACHE = 'gacc:list';
 const CHECKED = 'gacc:at';  // when the list was last checked, shared by every open tab
@@ -70,6 +75,7 @@ export async function loadGoogleAccounts({ fresh = true, force = false } = {}) {
   const got = await store.get([CACHE, CHECKED]);
   const cached = got[CACHE] || [];
   if (!fresh) return cached;
+  if (!(await gmailAccess())) return cached; // not allowed yet: nothing to ask Gmail
   if (!force && Date.now() - (got[CHECKED] || 0) < EVERY) return cached; // checked a moment ago
   inFlight ??= fetchGoogleAccounts().finally(() => { inFlight = null; });
   try { return await inFlight; } catch (e) { note('Gmail accounts not readable right now', e); return cached; }
@@ -107,10 +113,16 @@ export const googleWidgets = {
         <div class="gm">
           <div class="gm-head"><span class="gm-logo">${GMAIL}</span><span class="gm-title">Gmail</span><button type="button" class="gm-refresh" aria-label="Check for accounts now" title="Check for accounts now">${REFRESH}</button></div>
           <ul class="gm-list" aria-label="Gmail accounts"></ul>
-          <div class="gm-empty" hidden><p></p><a class="gm-open" target="_blank" rel="noopener" href="https://mail.google.com/mail/u/0/#inbox">Open Gmail</a></div>
+          <div class="gm-empty" hidden><p></p><button type="button" class="gm-allow" hidden>Allow Gmail access</button><a class="gm-open" target="_blank" rel="noopener" href="https://mail.google.com/mail/u/0/#inbox">Open Gmail</a></div>
         </div>`;
       const list = body.querySelector('.gm-list'), empty = body.querySelector('.gm-empty');
-      let all = [];
+      const allow = body.querySelector('.gm-allow');
+      let all = [], access = true;
+      allow.addEventListener('click', async () => {
+        if (!(await askHosts(GMAIL_SITE))) return;
+        access = true;
+        await refresh(true);
+      });
 
       function draw(accounts = all) {
         all = accounts;
@@ -126,9 +138,12 @@ export const googleWidgets = {
         list.classList.toggle('gm-nodomain', d.showDomain === false);
         empty.hidden = shown.length > 0;
         list.hidden = !shown.length;
-        empty.querySelector('p').textContent = all.length
-          ? 'All your accounts are hidden. Show them again from Settings.'
-          : 'Sign in to Gmail in this browser and your accounts show up here.';
+        empty.querySelector('p').textContent = !access && !all.length
+          ? 'Allow Ridgeline Tab to see which Gmail accounts are signed in on this browser. Nothing leaves your computer.'
+          : all.length
+            ? 'All your accounts are hidden. Show them again from Settings.'
+            : 'Sign in to Gmail in this browser and your accounts show up here.';
+        allow.hidden = access || all.length > 0;
         list.replaceChildren(...shown.map((acc) => {
           const li = document.createElement('li');
           li.className = 'gm-item';
@@ -164,11 +179,12 @@ export const googleWidgets = {
       // Light on purpose: no timer. The saved list shows straight away; Gmail is checked when a new
       // tab opens or you come back to one (at most once a minute, shared by all tabs), or when you
       // press Refresh. When any tab finds a change, every open tab redraws from the saved list.
-      const refresh = (force = false) => {
-        if (!body.isConnected) return Promise.resolve();
+      const refresh = async (force = false) => {
+        if (!body.isConnected) return;
+        access = await gmailAccess();
         return loadGoogleAccounts({ force }).then((l) => { if (body.isConnected) draw(l); }, note);
       };
-      loadGoogleAccounts({ fresh: false }).then((l) => draw(l), note);
+      gmailAccess().then((a) => { access = a; return loadGoogleAccounts({ fresh: false }); }).then((l) => draw(l), note);
       refresh();
       const onVis = () => { if (!body.isConnected) document.removeEventListener('visibilitychange', onVis); else if (!document.hidden) refresh(); };
       document.addEventListener('visibilitychange', onVis);

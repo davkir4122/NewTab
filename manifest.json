@@ -1,68 +1,29 @@
 {
   "manifest_version": 3,
-  "name": "BetterTab (Dave)",
-  "version": "1.0.1.1",
-  "description": "A TV-style new tab page with a clock behind the mountains and a dock of your own apps.",
+  "name": "Ridgeline Tab",
+  "version": "2.0.0",
+  "description": "A calm new tab: a big clock tucked behind the mountains, your apps in a dock, search, notes and weather.",
+  "minimum_chrome_version": "116",
   "background": {
     "service_worker": "js/background.js"
   },
   "chrome_url_overrides": {
     "newtab": "newtab.html"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "*://*.primevideo.com/*",
-        "*://*.amazon.in/gp/video/*",
-        "*://*.amazon.com/gp/video/*",
-        "*://*.amazon.co.uk/gp/video/*",
-        "*://*.amazon.de/gp/video/*",
-        "*://*.amazon.ca/gp/video/*",
-        "*://*.amazon.com.au/gp/video/*",
-        "*://*.amazon.com.mx/gp/video/*",
-        "*://*.amazon.co.jp/gp/video/*",
-        "*://*.amazon.fr/gp/video/*",
-        "*://*.amazon.es/gp/video/*",
-        "*://*.amazon.it/gp/video/*"
-      ],
-      "js": [
-        "js/watch-prime.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "*://www.netflix.com/*"
-      ],
-      "js": [
-        "js/watch-core.js",
-        "js/watch-netflix.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "*://*.hotstar.com/*",
-        "*://*.jiohotstar.com/*"
-      ],
-      "js": [
-        "js/watch-core.js",
-        "js/watch-hotstar.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
   "permissions": [
     "storage",
     "unlimitedStorage",
     "favicon",
-    "geolocation",
-    "identity",
-    "declarativeNetRequestWithHostAccess",
-    "tabs"
+    "alarms",
+    "offscreen",
+    "declarativeNetRequest"
   ],
-  "host_permissions": [
-    "<all_urls>"
+  "optional_permissions": [
+    "tabs",
+    "identity"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
   ],
   "icons": {
     "16": "assets/icon16.png",

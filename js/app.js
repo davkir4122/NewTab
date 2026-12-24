@@ -16,6 +16,11 @@ import { loadGoogleAccounts } from './google-widget.js';
 import { checkForUpdate, dismissUpdate, currentVersion, REPO } from './updates.js';
 import { canUpdateInPlace, installUpdate, forgetFolder, folderName, JUST_UPDATED } from './updater.js';
 import { pictureColors, clockFillFor, swatchBg, BASE_SWATCHES } from './palette.js';
+import { isPro, isProNow, activate, deactivate, proEmail, onProChange, unlockButton, BUY_URL, PRICE, PRICE_LABEL, PRO_FEATURES, LOCK_SVG } from './pro.js';
+import { ask, has } from './perms.js';
+import { focusPrefs, setFocusPrefs, siteEditor, FOCUS_PREFS, WS_KEY, parseSites } from './pro-widgets.js';
+import { initSync, syncNow, syncStatus, schedulePush, mergeSynced, SYNC_LIMIT_NOTE } from './sync.js';
+import { isStoreInstall } from './updater.js';
 
 // Built-in Notes app: a tile like any other, opening the notes overlay (newtab.html#notes).
 const NOTES_URL = new URL('newtab.html#notes', location.href).href;
@@ -38,17 +43,12 @@ const DEFAULT_SETTINGS = {
   barScale: 100,       // % size of the app bar and its icons
   showAdvanced: false,
   widgetsShown: true,      // top-right button shows / hides widgets
-  searchOn: true,          // search bar above the bar / Keep watching
+  searchOn: true,          // search bar above the bar
   searchEngine: 'google',  // last service used in the search bar
-  watchOn: true,           // Keep watching row; off gives widgets more room
-  watchInWork: false,      // Keep watching also in Work mode
-  continueWatching: true, // Keep watching: Prime Video
-  watchNetflix: true,      // Keep watching: Netflix
-  watchHotstar: true,      // Keep watching: JioHotstar
   modesOn: true,           // false = one mode: no Chill/Work switcher
   splitModes: false,       // "Separate setups": Chill and Work keep their own settings
-  separateTabs: true,      // "Separate tabs": each mode keeps its own open tabs (pinned tabs stay in every mode)
-  updateCheck: true,       // once a day, ask GitHub whether a newer BetterTab is out
+  separateTabs: false,     // "Separate tabs": each mode keeps its own open tabs (pinned tabs stay in every mode); asks for the tabs permission when turned on
+  updateCheck: true,       // once a day, ask GitHub whether a newer Ridgeline Tab is out
   weatherOn: false,        // off until you turn it on (it needs a location)
   weatherUnit: 'celsius',  // 'celsius' | 'fahrenheit'
   weatherLoc: null,        // null = not set yet, { auto: true } = my location, else a city { name, lat, lon }
@@ -58,16 +58,15 @@ const DEFAULT_SETTINGS = {
   clockCustom: '#ffb36b',  // the colour picker's choice
   wallBlur: 0,             // 0–20: how much the wallpaper is blurred
   clockFade: 0,            // 0–100: how much the clock fades out toward its bottom
+  // Pro
+  dayNight: false,         // switch wallpapers by time of day
+  dayWall: 'glen',         // wallpaper in the day
+  nightWall: 'dusk',       // wallpaper at night
+  dayStart: 7,             // hour the day wallpaper starts (0–23)
+  nightStart: 19,          // hour the night wallpaper starts (0–23)
+  syncOn: false,           // keep settings in chrome.storage.sync
 };
 
-// Services that can show a "Keep watching" card. To add one: a content-script
-// adapter (js/watch-<id>.js) plus an entry here.
-const WATCH_SERVICES = [
-  { id: 'prime', name: 'Prime Video', setting: 'continueWatching', color: '#1399ff', match: /primevideo\.com|amazon\.[a-z.]+\/(gp\/video|prime)/i },
-  { id: 'netflix', name: 'Netflix', setting: 'watchNetflix', color: '#e50914', match: /netflix\.com/i },
-  { id: 'hotstar', name: 'JioHotstar', setting: 'watchHotstar', color: '#1f6fe5', match: /hotstar\.com/i },
-];
-const watchKey = (id) => 'watch:' + id;
 
 
 // The clock belongs to the wallpaper on each mode. profile.wallClocks[wallpaperId] keeps
@@ -106,7 +105,7 @@ function loadClock(st = state) {
 }
 
 // Settings that always stay the same in both modes, even with separate setups.
-const SHARED_KEYS = ['searchEngine', 'searchApps', 'searchNewTab', 'searchRemember', 'searchAnywhere', 'searchHints', 'modesOn', 'splitModes', 'separateTabs', 'showAdvanced', 'brandfetchId', 'weatherLoc', 'builtinClockTop', 'updateCheck'];
+const SHARED_KEYS = ['dayNight', 'dayWall', 'nightWall', 'dayStart', 'nightStart', 'syncOn', 'searchEngine', 'searchApps', 'searchNewTab', 'searchRemember', 'searchAnywhere', 'searchHints', 'modesOn', 'splitModes', 'separateTabs', 'showAdvanced', 'brandfetchId', 'weatherLoc', 'builtinClockTop', 'updateCheck'];
 
 /**
  * Bring stored state up to date and line it up with the active mode:
@@ -132,11 +131,12 @@ function normalize(st) {
     for (const a of p.apps) if (a.builtin === 'notes') a.url = NOTES_URL; // the extension's address can change
   }
   st.notesAdded = true;
-  // The search bar and Keep watching show or hide per mode (from the old shared switches).
+  // The search bar shows or hides per mode (from the old shared switch).
   for (const p of st.profiles) {
     if (p.showSearch === undefined) p.showSearch = st.settings.searchOn !== false;
-    if (p.showWatch === undefined) p.showWatch = st.settings.watchOn !== false && (p.id !== 'work' || !!st.settings.watchInWork);
+    delete p.showWatch; // Keep watching was removed
   }
+  for (const k of ['watchOn', 'watchInWork', 'continueWatching', 'watchNetflix', 'watchHotstar']) delete st.settings[k];
   // Older versions had one wallpaper for everything.
   const legacyWall = st.settings.wallpaper;
   for (const p of st.profiles) if (!p.wallpaper) p.wallpaper = legacyWall || 'builtin';
@@ -259,8 +259,7 @@ function freshState() {
     profiles: MODES.map((m) => ({
       id: m.id, name: m.name,
       apps: m.defaults.map(([name, url]) => ({ id: uid(), name, url, icon: null })),
-      wallpaper: m.id === 'chill' ? 'dusk' : 'builtin',
-      ...(m.id === 'chill' ? { clock: { clockFade: 30 } } : {}), // Dusk looks best with the clock fading into the hills
+      wallpaper: 'builtin', // Mountains: the free wallpaper (Dusk, Glen and Mist come with Pro)
     })),
     prairieDefault: true, duskDefault: true, wxLocSet: true,
   };
@@ -301,6 +300,7 @@ function save() {
     selfWrite = true;
     await store.set({ state });
     setTimeout(() => (selfWrite = false), 50);
+    schedulePush(); // Pro sync: only does anything when it's on
   }, 60);
 }
 
@@ -337,6 +337,7 @@ function tick() {
     dateEl.textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
     document.title = 'New Tab';
     if (typeof fitTopbar === 'function') requestAnimationFrame(fitTopbar);
+    if (booted) dayNightTick(); // Pro: day and night wallpapers
   }
   setTimeout(tick, 1000 - now.getMilliseconds() + 5);
 }
@@ -373,7 +374,6 @@ function moveThumb(animate = true) {
 const modesOn = () => state.settings.modesOn !== false;
 // Per-mode switches: the search bar and Keep watching can be hidden in one mode and shown in another.
 const searchShown = () => profile().showSearch !== false;
-const watchShown = () => profile().showWatch !== false;
 
 function renderProfiles() {
   const nav = $('#profiles');
@@ -474,8 +474,11 @@ function glideDockWidth(fromW) {
 }
 // Separate tabs: the background worker puts away this mode's open tabs and brings back the
 // other mode's, in this window. Pinned tabs and this new tab stay where they are.
-function swapModeTabs(from, to) {
+// Needs the optional "tabs" permission (asked for when Separate tabs is turned on); without it
+// nothing is moved, so no tab can be lost.
+async function swapModeTabs(from, to) {
   try {
+    if (!(await has({ permissions: ['tabs'] }))) return;
     chrome.runtime.sendMessage({ type: 'swap-mode-tabs', from, to }).catch(() => {});
   } catch { /* not running as an extension */ }
 }
@@ -493,7 +496,7 @@ async function switchMode(id) {
   for (const b of $('#profiles').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.mode === id));
   moveThumb(true);
   save();
-  if (state.settings.separateTabs !== false) swapModeTabs(prev, id);
+  if (state.settings.separateTabs === true) swapModeTabs(prev, id);
   // Order: everything fades out, the new wallpaper starts blending in, then the apps
   // and widgets come back, and the clock (in the new mode's style) follows.
   const turn = ++switchTurn;
@@ -520,6 +523,7 @@ async function switchMode(id) {
   syncAdvanced();
   requestAnimationFrame(() => dockStack.classList.remove('mode-out'));
   switching = false;
+  dayNightTick();
   await wait(250); // partway into the wallpaper blend
   if (turn === switchTurn) document.body.classList.remove('clock-out');
 }
@@ -1399,7 +1403,15 @@ function renderWidgetCards() {
     card.innerHTML = '<span class="wc-name"></span><span class="wc-desc"></span>';
     card.querySelector('.wc-name').textContent = t.name;
     card.querySelector('.wc-desc').textContent = t.description;
+    if (t.pro) {
+      const badge = document.createElement('span');
+      badge.className = 'wc-pro' + (isProNow() ? ' on' : '');
+      badge.innerHTML = isProNow() ? 'PRO' : `${LOCK_SVG}PRO`;
+      card.prepend(badge);
+      card.classList.add('wc-is-pro');
+    }
     card.addEventListener('click', async () => {
+      if (t.pro && !isProNow()) { askPro(`${t.name} comes with Pro: ${t.description}`); return; }
       if (!reducedMotion()) await card.animate([{ transform: 'scale(1)' }, { transform: 'scale(.95)' }, { transform: 'scale(1.02)' }], { duration: 220, easing: 'cubic-bezier(.3,1.4,.5,1)' }).finished.catch(() => {});
       addSheet.close();
       if (state.settings.widgetsShown === false) { state.settings.widgetsShown = true; applyWidgetsShown(); }
@@ -1420,7 +1432,8 @@ const ICON = {
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l4.5 4.5"/></svg>',
   bar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="14" width="18" height="6" rx="2.5"/><rect x="5" y="4" width="5" height="5" rx="1.5"/><rect x="14" y="4" width="5" height="5" rx="1.5"/></svg>',
-  watch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2.5"/><path d="M10 9l4 2-4 2z" fill="currentColor"/><path d="M8 20h8" stroke-linecap="round"/></svg>',
+  star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
+  focus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>',
   weather: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8" r="3"/><path d="M8.5 2.5v1M3 8h1M4.6 4.1l.7.7"/><path d="M8 19h9.5a3.5 3.5 0 0 0 .3-7 5 5 0 0 0-9.6 1.2A2.9 2.9 0 0 0 8 19z"/></svg>',
   modes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="16" cy="12" r="3" fill="currentColor"/></svg>',
   about: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r=".6" fill="currentColor"/></svg>',
@@ -1431,8 +1444,24 @@ const typeSlider = (key, label, min, max, step, format) => ({
   type: 'slider', key, label, min, max, step, format, onChange: () => applyTypeStyle(),
 });
 
+// A row that stands in for a Pro setting while Pro is locked.
+function proLockRow(el, text) {
+  el.innerHTML = '<div class="pro-lock-row"><p class="s-hint"></p></div>';
+  el.querySelector('p').textContent = text;
+  el.firstChild.append(unlockButton());
+}
+
 // ---- The settings, by section. Add new settings here. ----
 const SETTINGS = [
+  {
+    id: 'pro',
+    title: 'Ridgeline Tab Pro',
+    icon: ICON.star,
+    summary: () => (isProNow() ? `Unlocked${proEmail() ? ' · ' + proEmail() : ''}` : `Unlock everything · ${PRICE_LABEL}`),
+    items: [
+      { type: 'custom', render: (el) => { el.innerHTML = '<div class="pro-box" id="proBox"></div>'; }, refresh: () => renderProBox() },
+    ],
+  },
   {
     id: 'wallpaper',
     title: 'Wallpaper',
@@ -1458,6 +1487,11 @@ const SETTINGS = [
             </div></details>`;
         },
         refresh: () => renderEngineRow(),
+      },
+      {
+        type: 'custom',
+        render: (el) => { el.innerHTML = '<div class="daynight" id="dayNight"></div>'; },
+        refresh: () => renderDayNight(),
       },
       { type: 'slider', key: 'wallBlur', label: 'Wallpaper blur', advanced: true, min: 0, max: 20, step: 1, format: (v) => (+v ? String(v) : 'Off'), onChange: () => applyTypeStyle() },
     ],
@@ -1601,38 +1635,32 @@ const SETTINGS = [
     ],
   },
   {
-    id: 'watching',
-    title: 'Keep watching',
-    icon: ICON.watch,
-    summary: () => {
-      if (!watchShown()) return modesOn() ? `Off in ${profile().name}` : 'Off';
-      const on = WATCH_SERVICES.filter((svc) => state.settings[svc.setting] !== false).map((svc) => svc.name);
-      return on.length ? on.join(', ') : 'Off';
-    },
+    id: 'focus',
+    title: 'Focus',
+    icon: ICON.focus,
+    summary: () => (!isProNow() ? 'Pro · Pomodoro and site blocker' : focusSummary),
     items: [
+      { type: 'custom', when: () => !isProNow(), render: (el) => proLockRow(el, 'A Pomodoro timer that blocks the sites you choose, only while you focus. Add it from + → Widgets.') },
       {
-        type: 'toggle', label: 'Show Keep watching',
-        hint: () => (modesOn() ? `Just for ${profile().name} mode` : 'Pick up shows where you left off'),
-        get: () => watchShown(),
-        set: (v) => {
-          // Keep watching takes room from the bottom of the widget area: refuse while widgets fill it.
-          if (v && !roomForWatch()) {
-            uiAlert({ title: 'No room for Keep watching', message: 'Your widgets fill the space Keep watching needs. Remove some widgets to turn on Keep watching.' });
-            return;
-          }
-          profile().showWatch = v; save();
-        },
-        onChange: () => renderContinue(),
+        type: 'slider', label: 'Focus length', when: isProNow, min: 5, max: 120, step: 5, format: (v) => `${v} min`,
+        get: () => focusCache.workMin, set: (v) => { focusCache.workMin = +v; queueFocusPrefs(); },
       },
-    ].concat(WATCH_SERVICES.map((svc) => ({
-      type: 'toggle', key: svc.setting, label: svc.name, advanced: true, when: () => watchShown(),
-      hint: {
-        prime: 'Your last show with time left',
-        netflix: 'Artwork appears once you’ve browsed Netflix in this browser',
-        hotstar: 'Best effort: JioHotstar’s pages change often',
-      }[svc.id],
-      onChange: async (on) => { if (!on) await store.remove(watchKey(svc.id)); renderContinue(); },
-    }))),
+      {
+        type: 'slider', label: 'Break length', when: isProNow, min: 1, max: 30, step: 1, format: (v) => `${v} min`,
+        get: () => focusCache.breakMin, set: (v) => { focusCache.breakMin = +v; queueFocusPrefs(); },
+      },
+      {
+        type: 'toggle', label: 'Block sites while focusing', when: isProNow, hint: 'Only during focus time. Breaks and stopped sessions are never blocked.',
+        get: () => focusCache.block, set: (v) => { focusCache.block = v; queueFocusPrefs(); },
+      },
+      {
+        type: 'custom', when: isProNow,
+        render: (el) => {
+          el.innerHTML = '<div class="s-label"><div class="s-title">Blocked sites</div><div class="s-hint">One per line. Subdomains are blocked too.</div></div><div class="focus-sites"></div>';
+          siteEditor(el.querySelector('.focus-sites'), { onSaved: (sites) => { focusCache.sites = sites; updateFocusSummary(); settingsUI.refresh(); } });
+        },
+      },
+    ],
   },
   {
     id: 'weather',
@@ -1680,27 +1708,36 @@ const SETTINGS = [
       {
         type: 'toggle', label: 'Separate tabs', when: modesOn,
         hint: 'Switching modes puts away your open tabs and brings back the other mode\'s. Pinned tabs stay in every mode.',
-        get: () => state.settings.separateTabs !== false,
-        set: (v) => { state.settings.separateTabs = v; save(); },
+        get: () => state.settings.separateTabs === true,
+        set: (v) => {
+          if (!v) { state.settings.separateTabs = false; save(); return; }
+          // From the click: Chrome asks to allow reading tab addresses. Off again if you say no.
+          ask({ permissions: ['tabs'] }).then((ok) => { state.settings.separateTabs = ok; save(); settingsUI.refresh(); });
+        },
       },
     ],
   },
   {
     id: 'data',
-    title: 'Backup',
+    title: 'Backup and sync',
     icon: ICON.data,
-    advanced: true,
-    summary: () => 'Save or restore your apps and settings',
+    summary: () => (!isProNow() ? 'Pro · sync and backup files' : state.settings.syncOn ? `Syncing · ${syncStatus().text}` : 'Save or restore your apps and settings'),
     items: [
+      { type: 'custom', when: () => !isProNow(), render: (el) => proLockRow(el, 'Keep your settings in sync across Chrome, and save or restore everything from a backup file.') },
       {
-        type: 'buttons', label: 'Backup file', hint: 'Apps, modes and settings (not wallpapers)',
+        type: 'toggle', key: 'syncOn', label: 'Sync settings', when: isProNow,
+        hint: () => (state.settings.syncOn ? `${syncStatus().text}. ${SYNC_LIMIT_NOTE}` : `Uses Chrome sync, so your apps, modes and settings follow you to Chrome on your other computers. ${SYNC_LIMIT_NOTE}`),
+        onChange: (v) => { if (v) syncNow({ push: true }).then(() => settingsUI.refresh()); },
+      },
+      {
+        type: 'buttons', label: 'Backup file', hint: 'Apps, modes, widgets, notes, workspaces and settings (not wallpapers)', when: isProNow,
         buttons: [
           { label: 'Export', onClick: exportBackup },
           { label: 'Import', file: true, accept: 'application/json', onFile: importBackup },
         ],
       },
       {
-        type: 'buttons', label: 'Start over', hint: 'Apps, modes, widgets, notes, wallpapers and settings',
+        type: 'buttons', label: 'Start over', hint: 'Apps, modes, widgets, notes, wallpapers and settings', advanced: true,
         buttons: [{ label: 'Reset everything', kind: 'danger-ghost', onClick: resetEverything }],
       },
     ],
@@ -1709,21 +1746,21 @@ const SETTINGS = [
     id: 'about',
     title: 'About',
     icon: ICON.about,
-    summary: () => `BetterTab ${appVersion}${updateFound ? ` · ${updateFound.version} is out` : ''}`,
+    summary: () => `Ridgeline Tab ${appVersion}${updateFound ? ` · ${updateFound.version} is out` : ''}`,
     items: [
       {
-        type: 'toggle', key: 'updateCheck', label: 'Tell me about new versions',
+        type: 'toggle', key: 'updateCheck', label: 'Tell me about new versions', when: () => !isStoreInstall(),
         hint: 'Checks GitHub once a day and shows a small notice',
         onChange: (v) => { if (v) showUpdate(); else hideUpdate(); },
       },
       {
-        type: 'buttons', label: 'Updates', hint: () => updateHint,
+        type: 'buttons', label: 'Updates', hint: () => updateHint, when: () => !isStoreInstall(),
         buttons: [
           { label: 'Check now', onClick: async () => {
             updateHint = 'Checking…'; settingsUI.refresh();
             try {
               updateFound = await checkForUpdate({ force: true, ignoreDismissed: true });
-              updateHint = updateFound ? `BetterTab ${updateFound.version} is out` : `You have the latest version (${appVersion})`;
+              updateHint = updateFound ? `Ridgeline Tab ${updateFound.version} is out` : `You have the latest version (${appVersion})`;
               if (updateFound) showUpdate({ again: true });
             } catch { updateHint = 'Couldn’t reach GitHub. Try again later.'; }
             settingsUI.refresh();
@@ -1731,9 +1768,10 @@ const SETTINGS = [
           { label: 'Releases', onClick: () => window.open(`https://github.com/${REPO}/releases`, '_blank', 'noopener') },
         ],
       },
+      { type: 'custom', render: (el) => { el.innerHTML = '<p class="s-hint about-credit">Ridgeline Tab is built on BetterTab by Rahul Codes (MIT licence). Your data stays in your browser.</p>'; } },
       {
         type: 'buttons', label: 'Install here', when: () => canUpdateInPlace(),
-        hint: () => (updateFolder ? `Updates install into your “${updateFolder}” folder. Update now installs the latest version from GitHub.` : 'Update now installs the latest version from GitHub. The first time, it asks for the folder BetterTab is installed in.'),
+        hint: () => (updateFolder ? `Updates install into your “${updateFolder}” folder. Update now installs the latest version from GitHub.` : 'Update now installs the latest version from GitHub. The first time, it asks for the folder Ridgeline Tab is installed in.'),
         buttons: [
           { label: 'Update now', kind: 'primary', onClick: async () => {
             try { updateFound = await checkForUpdate({ force: true, ignoreDismissed: true }); } catch { updateFound = null; }
@@ -1776,7 +1814,8 @@ async function resetClock() {
 
 async function exportBackup() {
   const all = await store.getAll();
-  for (const k of Object.keys(all)) if (/^(pinterest|gitlab|jira|gacc|upd):/.test(k) || k === POP_KEY) delete all[k]; // sign-in and caches stay on this computer
+  // Sign-ins, the licence key, caches and live timers stay on this computer.
+  for (const k of Object.keys(all)) if (/^(pinterest|gitlab|jira|gacc|upd|pro|sync|snd|modeTabs|wx):/.test(k) || k === POP_KEY || k === 'focus:state') delete all[k];
   // The Events widget's calendar link is a secret address (anyone with it can read the calendar):
   // it stays on this computer too. After a restore, the widget asks to connect again.
   for (const p of all.state?.profiles || []) {
@@ -1785,14 +1824,14 @@ async function exportBackup() {
   const blob = new Blob([JSON.stringify({ betterTab: 1, ...all }, null, 1)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'bettertab-backup.json';
+  a.download = 'ridgeline-tab-backup.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 async function resetEverything() {
   if (!(await uiConfirm({
     title: 'Reset everything?',
-    message: 'BetterTab goes back to brand new. Apps, modes, widgets, notes, wallpapers and settings are removed. This can’t be undone.',
+    message: 'Ridgeline Tab goes back to brand new. Apps, modes, widgets, notes, wallpapers and settings are removed. This can’t be undone.',
     confirmLabel: 'Reset everything',
     danger: true,
   }))) return;
@@ -1829,6 +1868,15 @@ function checkBackup(data) {
   const out = { state: st };
   if (obj(data.notes) && Array.isArray(data.notes.list)) {
     out.notes = { ...data.notes, list: data.notes.list.filter((n) => obj(n) && typeof n.id === 'string') };
+  }
+  // Pro: saved tab workspaces and the Focus preferences.
+  if (Array.isArray(data[WS_KEY])) {
+    out[WS_KEY] = data[WS_KEY].filter((w) => obj(w) && typeof w.id === 'string' && typeof w.name === 'string' && Array.isArray(w.tabs))
+      .slice(0, 50).map((w) => ({ id: w.id.slice(0, 40), name: w.name.slice(0, 40), at: +w.at || Date.now(), tabs: w.tabs.filter((t) => obj(t) && typeof t.url === 'string' && /^(https?|file|ftp):/.test(t.url)).slice(0, 200).map((t) => ({ url: t.url, title: String(t.title || '').slice(0, 120), pinned: !!t.pinned })) }));
+  }
+  if (obj(data[FOCUS_PREFS])) {
+    const f = data[FOCUS_PREFS];
+    out[FOCUS_PREFS] = { workMin: Math.min(180, Math.max(1, +f.workMin || 25)), breakMin: Math.min(60, Math.max(1, +f.breakMin || 5)), block: f.block !== false, sites: parseSites((f.sites || []).join('\n')) };
   }
   for (const [k, v] of Object.entries(data)) {
     if (/^icon:[\w-]{1,60}$/.test(k) && typeof v === 'string' && v.startsWith('data:image/') && v.length < 3e6) out[k] = v;
@@ -2143,6 +2191,7 @@ function replayClockEntrance() {
 // rise: wallpaper choice only. The clock keeps its old look until the crossfade, then rises in.
 async function applyWallpaper(onShow, { rise = false } = {}) {
   let id = profile().wallpaper || 'builtin';
+  if (lockedWall(id)) id = 'builtin'; // a Pro wallpaper while Pro is locked: Mountains instead
   let pick = BUILTINS[id] || BUILTINS.builtin, urls = [];
   let rec = null;
   if (!BUILTINS[id]) {
@@ -2204,6 +2253,7 @@ async function applyWallpaper(onShow, { rise = false } = {}) {
 // Keep the clock you set on this picture. The next picture fades in, and its clock rises
 // the way it does when a new tab opens. Nothing else on the page moves.
 function useWallpaper(id) {
+  if (lockedWall(id)) { askPro('The Glen, Mist and Dusk wallpapers and your own photos come with Pro.'); return; }
   const p = profile();
   if ((p.wallpaper || 'builtin') === id) return;
   stashClock();
@@ -2218,7 +2268,7 @@ async function renderWallGrid() {
   thumbUrls.forEach(URL.revokeObjectURL); thumbUrls = [];
   let mine = [];
   try { mine = await listWallpapers(); } catch { /* storage unavailable */ }
-  const items = [...['dusk', 'glen', 'mist', 'builtin'].map((id) => ({ id, name: BUILTINS[id].name, thumb: BUILTINS[id].thumb })),
+  const items = [...['builtin', 'glen', 'mist', 'dusk'].map((id) => ({ id, name: BUILTINS[id].name, thumb: BUILTINS[id].thumb })),
     ...mine.map((w) => { const u = URL.createObjectURL(w.thumb); thumbUrls.push(u); return { id: w.id, name: w.name, thumb: u, mine: true, clockFade: w.clockFade }; })];
   grid.innerHTML = '';
   for (const it of items) {
@@ -2231,6 +2281,12 @@ async function renderWallGrid() {
     const im = document.createElement('img'); im.src = it.thumb; im.alt = '';
     const nm = document.createElement('span'); nm.className = 'wi-name'; nm.textContent = it.name;
     b.append(im, nm);
+    if (lockedWall(it.id)) {
+      b.classList.add('wi-locked');
+      const pro = document.createElement('span'); pro.className = 'wi-pro'; pro.innerHTML = `${LOCK_SVG}PRO`;
+      b.append(pro);
+      b.title = `${it.name} · comes with Pro`;
+    }
     if (it.mine) {
       const x = document.createElement('span');
       x.className = 'wi-x'; x.title = 'Delete';
@@ -2261,7 +2317,14 @@ async function renderWallGrid() {
   add.className = 'wall-item wall-add';
   add.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg><span>Add your own</span>';
   add.title = 'Use a photo from your computer';
-  add.addEventListener('click', () => wallFile.click());
+  if (!isProNow()) {
+    add.classList.add('wi-locked');
+    add.querySelector('span').textContent = 'Your photo';
+    const pro = document.createElement('span'); pro.className = 'wi-pro'; pro.innerHTML = `${LOCK_SVG}PRO`;
+    add.append(pro);
+    add.title = 'Your own photos come with Pro';
+  }
+  add.addEventListener('click', () => { if (!isProNow()) { askPro('Your own photos as wallpapers, flat or in 3D with the clock behind the subject, come with Pro.'); return; } wallFile.click(); });
   grid.append(add);
 }
 
@@ -2303,6 +2366,12 @@ let engineBusy = false;
 async function renderEngineRow() {
   const box = $('#engineActions'), sub = $('#engineSub');
   if (engineBusy) return;
+  if (!isProNow()) {
+    $('#engineState').innerHTML = `${LOCK_SVG} Pro`;
+    sub.textContent = 'Turn your own photos into wallpapers with the clock tucked behind the subject. It runs on your computer: your photo is never uploaded.';
+    box.replaceChildren(unlockButton());
+    return;
+  }
   const installed = await engineInstalled();
   $('#engineState').textContent = installed ? 'Installed' : 'Not installed';
   box.innerHTML = '';
@@ -2338,11 +2407,156 @@ async function renderEngineRow() {
   }
 }
 
+/* ============================ Pro ============================ */
+
+// Built-in wallpapers that come with Pro. Your own photos (and 3D wallpapers) do too.
+const PRO_WALLS = new Set(['dusk', 'glen', 'mist']);
+function lockedWall(id) {
+  if (isProNow() || !id || id === 'builtin') return false;
+  return PRO_WALLS.has(id) || !BUILTINS[id];
+}
+
+async function askPro(why) {
+  const yes = await uiConfirm({
+    title: 'Unlock Ridgeline Tab Pro',
+    message: `${why}\n\nPro is ${PRICE_LABEL}, yours for good on up to 5 computers. Already bought it? Paste your licence key in Settings → Ridgeline Tab Pro.`,
+    confirmLabel: `Unlock Pro ${PRICE}`,
+  });
+  if (yes) window.open(BUY_URL, '_blank', 'noopener');
+}
+
+function renderProBox() {
+  const box = $('#proBox');
+  if (!box || box.contains(document.activeElement)) return; // don't redraw under the cursor
+  box.innerHTML = '';
+  const list = document.createElement('ul');
+  list.className = 'pro-features' + (isProNow() ? ' on' : '');
+  for (const [name, desc] of PRO_FEATURES) {
+    const li = document.createElement('li');
+    li.innerHTML = '<b></b><span></span>';
+    li.querySelector('b').textContent = name;
+    li.querySelector('span').textContent = desc;
+    list.append(li);
+  }
+  if (isProNow()) {
+    const p = document.createElement('p'); p.className = 's-hint';
+    p.textContent = `Pro is unlocked${proEmail() ? ' for ' + proEmail() : ''}. Thank you for supporting Ridgeline Tab.`;
+    const off = document.createElement('button'); off.type = 'button'; off.className = 'btn ghost sm'; off.textContent = 'Remove key from this computer';
+    off.addEventListener('click', async () => {
+      if (!(await uiConfirm({ title: 'Remove your licence key?', message: 'Pro features lock on this computer. Your data stays, and pasting the key again unlocks it.', confirmLabel: 'Remove key', danger: true }))) return;
+      await deactivate();
+    });
+    box.append(p, list, off);
+    return;
+  }
+  const lead = document.createElement('p'); lead.className = 's-hint';
+  lead.textContent = `One payment of ${PRICE} unlocks all of this, for good, on up to 5 computers. It also keeps Ridgeline Tab going.`;
+  const row = document.createElement('div'); row.className = 'pro-row';
+  const inp = document.createElement('input'); inp.type = 'text'; inp.placeholder = 'Paste your licence key'; inp.className = 'pro-key'; inp.spellcheck = false; inp.autocomplete = 'off';
+  inp.setAttribute('aria-label', 'Licence key');
+  const go = document.createElement('button'); go.type = 'button'; go.className = 'btn ghost sm'; go.textContent = 'Activate';
+  const msg = document.createElement('p'); msg.className = 's-hint pro-msg'; msg.setAttribute('role', 'status');
+  go.addEventListener('click', async () => {
+    go.disabled = true; go.textContent = 'Checking…'; msg.textContent = '';
+    const r = await activate(inp.value);
+    go.disabled = false; go.textContent = 'Activate';
+    if (!r.ok) msg.textContent = r.reason;
+  });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+  row.append(inp, go);
+  box.append(lead, list, unlockButton(), row, msg);
+}
+
+onProChange(() => {
+  const active = document.activeElement;
+  if (active?.closest?.('#proBox')) active.blur(); // let the box redraw
+  renderProBox();
+  if (sdlg.open) settingsUI.refresh();
+  if ($('#wallGrid')) renderWallGrid();
+  if ($('#engineActions')) renderEngineRow();
+  renderDayNight();
+  applyWallpaper();
+  widgets.reset();
+  if ($('#widgetCards')) renderWidgetCards();
+  dayNightTick();
+});
+
+/* ---------- Focus preferences (Settings → Focus) ---------- */
+let focusCache = { workMin: 25, breakMin: 5, block: true, sites: [] };
+let focusSummary = 'Pomodoro and site blocker';
+function updateFocusSummary() {
+  const n = focusCache.sites.length;
+  focusSummary = `${focusCache.workMin} min focus · ${focusCache.breakMin} min break${focusCache.block && n ? ` · blocks ${n} site${n === 1 ? '' : 's'}` : ''}`;
+}
+async function loadFocusCache() {
+  focusCache = await focusPrefs();
+  updateFocusSummary();
+  if (sdlg.open) settingsUI.refresh();
+}
+let focusSaveT = null;
+function queueFocusPrefs() {
+  updateFocusSummary();
+  clearTimeout(focusSaveT);
+  focusSaveT = setTimeout(() => setFocusPrefs({ workMin: focusCache.workMin, breakMin: focusCache.breakMin, block: focusCache.block }), 300);
+}
+
+/* ---------- Day and night wallpapers ---------- */
+const HOURS = Array.from({ length: 24 }, (_, h) => h);
+const hourLabel = (h) => (state.settings.clock24 ? `${String(h).padStart(2, '0')}:00` : `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`);
+function isDayNow(now = new Date()) {
+  const h = now.getHours(), ds = +state.settings.dayStart, ns = +state.settings.nightStart;
+  return ds === ns ? true : ds < ns ? h >= ds && h < ns : h >= ds || h < ns;
+}
+function dayNightTick() {
+  if (!state || !isProNow() || !state.settings.dayNight || switching) return;
+  const want = isDayNow() ? state.settings.dayWall : state.settings.nightWall;
+  if (want && (profile().wallpaper || 'builtin') !== want) {
+    useWallpaper(want);
+    if ($('#wallGrid')) renderWallGrid();
+  }
+}
+async function renderDayNight() {
+  const box = $('#dayNight');
+  if (!box || box.contains(document.activeElement)) return;
+  if (!isProNow()) {
+    box.innerHTML = '<div class="pro-lock-row"><div class="s-label"><div class="s-title">Day and night</div><div class="s-hint">Switch wallpapers by themselves, morning and evening. Comes with Pro.</div></div></div>';
+    box.firstChild.append(unlockButton());
+    return;
+  }
+  let mine = [];
+  try { mine = await listWallpapers(); } catch { /* storage unavailable */ }
+  const walls = [...['builtin', 'glen', 'mist', 'dusk'].map((id) => [id, BUILTINS[id].name]), ...mine.map((w) => [w.id, w.name])];
+  const st = state.settings;
+  box.innerHTML = `<label class="s-toggle-wrap"><div class="s-label"><div class="s-title">Day and night</div><div class="s-hint">Switches this mode’s wallpaper by itself at the hours you pick</div></div><input type="checkbox" class="toggle dn-on"></label>
+    <div class="dn-grid" ${st.dayNight ? '' : 'hidden'}>
+      <span class="dn-lab">Day</span><select class="s-select dn-day" aria-label="Day wallpaper"></select><span class="dn-lab">from</span><select class="s-select dn-ds" aria-label="Day starts at"></select>
+      <span class="dn-lab">Night</span><select class="s-select dn-night" aria-label="Night wallpaper"></select><span class="dn-lab">from</span><select class="s-select dn-ns" aria-label="Night starts at"></select>
+    </div>`;
+  const fillSel = (sel, opts, val) => { for (const [v, l] of opts) sel.add(new Option(l, v)); sel.value = String(val); if (sel.selectedIndex < 0) sel.selectedIndex = 0; };
+  fillSel(box.querySelector('.dn-day'), walls, st.dayWall);
+  fillSel(box.querySelector('.dn-night'), walls, st.nightWall);
+  fillSel(box.querySelector('.dn-ds'), HOURS.map((h) => [h, hourLabel(h)]), st.dayStart);
+  fillSel(box.querySelector('.dn-ns'), HOURS.map((h) => [h, hourLabel(h)]), st.nightStart);
+  const on = box.querySelector('.dn-on');
+  on.checked = !!st.dayNight;
+  on.addEventListener('change', () => { st.dayNight = on.checked; box.querySelector('.dn-grid').hidden = !on.checked; save(); dayNightTick(); settingsUI.refresh(); });
+  const bind = (cls, key, num) => box.querySelector(cls).addEventListener('change', (e) => { st[key] = num ? +e.target.value : e.target.value; save(); dayNightTick(); });
+  bind('.dn-day', 'dayWall'); bind('.dn-night', 'nightWall'); bind('.dn-ds', 'dayStart', true); bind('.dn-ns', 'nightStart', true);
+}
+
+/* ---------- Sync: data from Chrome sync, merged into this computer's setup ---------- */
+async function applySyncedState(data) {
+  const base = state || (await store.get('state')).state;
+  if (!base?.profiles) return;
+  await store.set({ state: mergeSynced(base, data) }); // open tabs (this one too) redraw from storage
+}
+
 /* ============================ engine overlay ============================ */
 
 const engineOverlay = $('#engineOverlay');
 const engineFrame = $('#engineFrame');
 function openEngine() {
+  if (!isProNow()) { askPro('The 3D Wallpaper Engine comes with Pro.'); return; }
   closeSettings();
   setDrawer(false);
   engineFrame.src = 'engine.html?overlay=1';
@@ -2487,182 +2701,12 @@ async function runCitySearch() {
   }
 }
 
-/* ============================ keep watching ============================ */
-
-const WATCH_MAX_AGE = 1000 * 60 * 60 * 24 * 21; // hide after 3 weeks
-const MAX_CARDS = 3;
+/* ============================ keep watching (removed) ============================ */
+// Ridgeline Tab has no content scripts on streaming sites, so there is no Keep watching row.
+// These stand-ins keep the layout code that measured it simple.
 const continueEl = $('#continue');
-const continueRow = $('#continueRow');
-
-// Keep watching scrolls sideways when its cards don't fit the bar's width:
-// faded edges and arrows show where more cards are; trackpad swipes (sideways or up/down) scroll it.
-function updateContinueEdges() {
-  const max = continueRow.scrollWidth - continueRow.clientWidth;
-  continueEl.classList.toggle('overflow-l', continueRow.scrollLeft > 4);
-  continueEl.classList.toggle('overflow-r', continueRow.scrollLeft < max - 4);
-  // Fade the cards that cross a scrollable edge (see .watch-card.at-edge in styles.css).
-  const row = continueRow.getBoundingClientRect();
-  const fl = continueRow.scrollLeft > 4, fr = continueRow.scrollLeft < max - 4;
-  for (const card of continueRow.children) {
-    const r = card.getBoundingClientRect();
-    const a = fl ? row.left - r.left : -9999, b = fr ? row.right - r.left : 9999;
-    const edge = a > -72 || b < r.width + 72;
-    card.classList.toggle('at-edge', edge);
-    if (edge) { card.style.setProperty('--fa', a + 'px'); card.style.setProperty('--fb', b + 'px'); }
-  }
-}
-continueRow.addEventListener('scroll', updateContinueEdges, { passive: true });
-new ResizeObserver(updateContinueEdges).observe(continueRow);
-new MutationObserver(() => requestAnimationFrame(updateContinueEdges)).observe(continueRow, { childList: true });
-continueRow.addEventListener('wheel', (e) => {
-  if (continueRow.scrollWidth <= continueRow.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-  e.preventDefault();
-  continueRow.scrollBy({ left: e.deltaY, behavior: 'auto' });
-}, { passive: false });
-continueEl.querySelectorAll('.cw-arrow').forEach((b) => b.addEventListener('click', () => {
-  const step = Math.max(continueRow.clientWidth * 0.8, 200);
-  continueRow.scrollBy({ left: b.classList.contains('left') ? -step : step });
-}));
-
-function timeLeft(sec) {
-  const m = Math.max(1, Math.round(sec / 60));
-  if (m < 60) return `${m}m left`;
-  const h = Math.floor(m / 60), r = m % 60;
-  return r ? `${h}h ${r}m left` : `${h}h left`;
-}
-
-function episodeLabel(rec) {
-  if (typeof rec.episode === 'string') return rec.episode;          // older saves ("S3 E2")
-  if (rec.season && rec.episode) return `S${rec.season} E${rec.episode}`;
-  if (rec.episode) return `E${rec.episode}`;
-  return '';                                                       // a movie or video
-}
-
-function serviceIcon(svc) {
-  for (const p of state.profiles) {
-    for (const a of p.apps) {
-      if (svc.match.test(a.url)) {
-        if (a.icon?.kind === 'remote') return a.icon.url;
-        if (iconCache.has(a.id)) return iconCache.get(a.id);
-      }
-    }
-  }
-  return null;
-}
-
-async function renderContinue() {
-  const shown = watchShown(); // per mode
-  const on = !shown ? [] : WATCH_SERVICES.filter((svc) => state.settings[svc.setting] !== false);
-  const got = on.length ? await store.get(on.map((svc) => watchKey(svc.id))) : {};
-  const items = on
-    .map((svc) => ({ svc, rec: got[watchKey(svc.id)] }))
-    .filter(({ rec }) => {
-      if (!rec?.url || !rec.duration) return false;
-      const pct = rec.position / rec.duration;
-      return pct > 0.01 && pct < 0.95
-        && Date.now() - rec.updatedAt < WATCH_MAX_AGE
-        && !(rec.dismissedAt && rec.dismissedAt >= rec.updatedAt);
-    })
-    .sort((a, b) => b.rec.updatedAt - a.rec.updatedAt)
-    .slice(0, MAX_CARDS);
-
-  const quiet = dockStack.classList.contains('mode-out');
-  await flip(() => [searchEl, continueEl, ...continueRow.children],
-    () => {
-      continueEl.hidden = !items.length;
-      continueRow.replaceChildren(...items.map((it) => watchCard(it.svc, it.rec)));
-    },
-    { key: (el) => el.dataset.key || el.id || el, enter: !quiet && booted });
-  continueRow.scrollLeft = 0;
-  requestAnimationFrame(updateContinueEdges);
-  setTimeout(updateContinueEdges, 450); // after the cards' entrance animation
-}
-
-function dockTopWithoutWatch() {
-  if (continueEl.hidden) return dockStack.getBoundingClientRect().top;
-  continueEl.hidden = true;
-  const top = dockStack.getBoundingClientRect().top;
-  continueEl.hidden = false;
-  return top;
-}
-
-// Would the widgets still fit with Keep watching showing? Measured by showing a stand-in card for
-// a moment (and putting things back) in the same frame, so nothing flashes on screen.
-function roomForWatch() {
-  let top;
-  if (!continueEl.hidden) top = dockStack.getBoundingClientRect().top;
-  else {
-    const kids = [...continueRow.children];
-    continueEl.hidden = false;
-    continueRow.replaceChildren(watchCard(WATCH_SERVICES[0], { url: '#', title: ' ', position: 1, duration: 2, updatedAt: Date.now() }));
-    top = dockStack.getBoundingClientRect().top;
-    continueRow.replaceChildren(...kids);
-    continueEl.hidden = true;
-  }
-  return widgets.fitsAbove(top - 14); // same 14px gap as getBounds
-}
-
-function watchCard(svc, rec) {
-  const pct = rec.position / rec.duration;
-  const card = document.createElement('a');
-  card.className = 'watch-card';
-  card.dataset.key = svc.id;
-  card.href = rec.url;
-  card.title = `Continue ${rec.title}${episodeLabel(rec) ? ' — ' + episodeLabel(rec) : ''}${rec.episodeTitle ? ': ' + rec.episodeTitle : ''}`;
-
-  const thumb = document.createElement('div');
-  thumb.className = 'wc-thumb';
-  const play = '<svg class="wc-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>';
-  if (rec.poster) {
-    const img = document.createElement('img');
-    img.alt = '';
-    img.referrerPolicy = 'no-referrer';
-    img.src = rec.poster;
-    img.onerror = () => { thumb.innerHTML = play; };
-    thumb.append(img);
-  } else {
-    thumb.innerHTML = play;
-  }
-
-  const body = document.createElement('div');
-  body.className = 'wc-body';
-  const service = document.createElement('div');
-  service.className = 'wc-service';
-  const badge = document.createElement('span');
-  badge.className = 'wc-badge';
-  badge.style.background = svc.color;
-  const icon = serviceIcon(svc);
-  if (icon) { const i = document.createElement('img'); i.alt = ''; i.src = icon; badge.append(i); }
-  else badge.innerHTML = '<svg viewBox="0 0 24 24" width="10" height="10" aria-hidden="true"><path fill="#fff" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>';
-  service.append(badge, document.createTextNode(svc.name));
-
-  const title = document.createElement('div');
-  title.className = 'wc-title';
-  title.textContent = rec.title;
-  const ep = document.createElement('div');
-  ep.className = 'wc-ep';
-  ep.textContent = [episodeLabel(rec) || rec.sub, timeLeft(rec.duration - rec.position)].filter(Boolean).join(' · ');
-  const bar = document.createElement('div');
-  bar.className = 'wc-bar';
-  bar.innerHTML = `<span style="width:${(pct * 100).toFixed(1)}%"></span>`;
-  body.append(service, title, ep, bar);
-
-  const x = document.createElement('button');
-  x.className = 'wc-x';
-  x.type = 'button';
-  x.setAttribute('aria-label', 'Dismiss');
-  x.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>';
-  x.addEventListener('click', async (e) => {
-    e.preventDefault(); e.stopPropagation();
-    card.style.pointerEvents = 'none';
-    await exit(card);
-    await store.set({ [watchKey(svc.id)]: { ...rec, dismissedAt: Date.now() } });
-    renderContinue();
-  });
-
-  card.append(thumb, body, x);
-  return card;
-}
+async function renderContinue() { continueEl.hidden = true; }
+function dockTopWithoutWatch() { return dockStack.getBoundingClientRect().top; }
 
 /* ============================ search ============================ */
 
@@ -2775,9 +2819,9 @@ function hideUpdate() {
 const X_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>';
 const NOTE_SUB = (inPlace) => (inPlace
   ? 'Installs in a few seconds. Your settings, notes and wallpapers stay.'
-  : 'Download it, unzip it over your BetterTab folder, then press ↻ on the extensions page.');
+  : 'Download it, unzip it over your Ridgeline Tab folder, then press ↻ on the extensions page.');
 
-/** The update card: BetterTab's icon, the version change, a progress bar while it installs. */
+/** The update card: Ridgeline Tab's icon, the version change, a progress bar while it installs. */
 async function showUpdate({ again = false } = {}) {
   if (state.settings.updateCheck === false) return;
   const rel = again ? updateFound : await checkForUpdate().catch(() => null);
@@ -2798,7 +2842,7 @@ async function showUpdate({ again = false } = {}) {
     <p class="upd-sub"></p>
     <div class="upd-bar" hidden><span></span></div>
     <div class="upd-btns">${inPlace ? '<button type="button" class="upd-btn primary wide" data-k="go">Update now</button>' : ''}<a class="upd-btn" target="_blank" rel="noopener" data-k="notes">What’s new</a><a class="upd-btn${inPlace ? '' : ' primary'}" target="_blank" rel="noopener" data-k="dl">Download</a></div>`;
-  el.querySelector('.upd-title').textContent = `BetterTab ${rel.version}`;
+  el.querySelector('.upd-title').textContent = `Ridgeline Tab ${rel.version}`;
   el.querySelector('.upd-ver').textContent = appVersion ? `You have ${appVersion}` : '';
   el.querySelector('.upd-sub').textContent = NOTE_SUB(inPlace);
   el.querySelector('[data-k="notes"]').href = rel.notes;
@@ -2811,12 +2855,12 @@ async function showUpdate({ again = false } = {}) {
 
 // Before the folder picker opens (first time only): say exactly which folder to choose.
 const askForFolder = () => uiConfirm({
-  title: 'Choose your BetterTab folder',
-  message: 'Next, pick the folder BetterTab is installed in: the one you chose with “Load unpacked”, with manifest.json inside. Then allow BetterTab to edit it.\n\nNot sure where it is? Open chrome://extensions, click Details on BetterTab and look at “Loaded from”.',
+  title: 'Choose your Ridgeline Tab folder',
+  message: 'Next, pick the folder Ridgeline Tab is installed in: the one you chose with “Load unpacked”, with manifest.json inside. Then allow Ridgeline Tab to edit it.\n\nNot sure where it is? Open chrome://extensions, click Details on Ridgeline Tab and look at “Loaded from”.',
   confirmLabel: 'Choose folder',
 });
 
-// "Update now" (js/updater.js): writes the new release into the BetterTab folder, then reloads.
+// "Update now" (js/updater.js): writes the new release into the Ridgeline Tab folder, then reloads.
 async function runUpdate(rel, note, btn) {
   const sub = note?.querySelector('.upd-sub'), bar = note?.querySelector('.upd-bar');
   const say = (t, bad = false) => { if (sub) { sub.textContent = t; sub.classList.toggle('upd-err', bad); } else if (bad) uiAlert({ title: 'Couldn’t update', message: t }); };
@@ -2848,15 +2892,20 @@ async function sayUpdated() {
   el.className = 'upd-note upd-done';
   el.setAttribute('role', 'status');
   el.innerHTML = `<div class="upd-top"><img class="upd-logo" src="assets/icon48.png" alt=""><div class="upd-titles"><span class="upd-kicker upd-ok">Updated</span><b class="upd-title"></b><span class="upd-ver">Your settings, notes and wallpapers are all here.</span></div></div>`;
-  el.querySelector('.upd-title').textContent = `BetterTab ${v}`;
+  el.querySelector('.upd-title').textContent = `Ridgeline Tab ${v}`;
   document.body.append(el);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
   setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 400); }, 5000);
 }
 
 async function boot() {
-  store.remove('watch:youtube'); // Keep watching no longer supports YouTube
+  await isPro().catch(() => false); // Pro widgets and wallpapers need the answer before they draw
   store.remove('gacc:seen');     // the old Gmail-page account list (accounts now come from Gmail's feed)
+  await initSync({
+    getState: () => state,
+    setState: applySyncedState,
+    enabled: async () => isProNow() && ((state || (await store.get('state')).state)?.settings?.syncOn === true),
+  }).catch((e) => note('sync start', e));
   const got = await store.get('state');
   const firstNotes = !got.state?.notesAdded; // Notes was just added to the bar: keep that
   state = normalize(got.state?.profiles ? got.state : freshState());
@@ -2878,6 +2927,8 @@ async function boot() {
   showWidgetsFirst();
   refreshWeather();
   addGoogleFolder();
+  loadFocusCache();
+  dayNightTick();
   setTimeout(showClockFirst, 1500); // a wallpaper that never loads still gets its clock
   setTimeout(showWidgetsFirst, 1500); // and widgets show even if something above got stuck
   setTimeout(() => showUpdate(), 1500); // after the page has settled
@@ -2894,7 +2945,7 @@ async function boot() {
   notesFromHash();
   // Keep several open tabs in sync, and pick up Prime Video progress live.
   store.onChange(async (changes) => {
-    if (Object.keys(changes).some((k) => k.startsWith('watch:') && k !== 'watch:netflix-art')) renderContinue();
+    if (changes[FOCUS_PREFS]) loadFocusCache();
     if (!changes.state || selfWrite) return;
     const fresh = (await store.get('state')).state;
     if (!fresh) return;
@@ -2917,16 +2968,16 @@ async function boot() {
     loadIcons(state.profiles.flatMap((p) => p.apps)); // folders in other spots catch up too
   });
 }
-// If BetterTab can't start (saved data damaged in some unexpected way), show a way out instead of
+// If Ridgeline Tab can't start (saved data damaged in some unexpected way), show a way out instead of
 // a blank new tab: save a copy of what's there, or start fresh. Notes and wallpapers are kept.
 function showRecovery(err) {
-  note('BetterTab could not start', err);
+  note('Ridgeline Tab could not start', err);
   if (document.getElementById('btRecover')) return;
   const box = document.createElement('div');
   box.id = 'btRecover';
   box.className = 'bt-recover';
   box.innerHTML = `<div class="bt-recover-card" role="alertdialog" aria-labelledby="btRecoverTitle">
-      <h2 id="btRecoverTitle">BetterTab couldn’t start</h2>
+      <h2 id="btRecoverTitle">Ridgeline Tab couldn’t start</h2>
       <p>Your saved setup looks damaged. You can keep a copy of it, then start fresh. Your notes and wallpapers stay.</p>
       <div class="bt-recover-btns"><button type="button" data-k="save">Save a copy</button><button type="button" class="primary" data-k="fresh">Start fresh</button></div>
     </div>`;
@@ -2934,7 +2985,7 @@ function showRecovery(err) {
     const all = await store.getAll().catch(() => ({}));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(all, null, 1)], { type: 'application/json' }));
-    a.download = 'bettertab-damaged-setup.json';
+    a.download = 'ridgeline-tab-damaged-setup.json';
     a.click();
   });
   box.querySelector('[data-k="fresh"]').addEventListener('click', async () => {

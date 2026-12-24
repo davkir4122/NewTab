@@ -7,6 +7,7 @@
 //              boards you follow and show their newest pins. (Pinterest's API has no
 //              home feed, so this is the closest thing to "new pins for me".)
 // The sign-in token stays in this browser's extension storage and is left out of backups.
+import { ask, has } from './perms.js';
 import * as store from './store.js';
 
 const AUTH_KEY = 'pinterest:auth';            // { appId, secret, token, refresh, expiresAt, username }
@@ -83,8 +84,14 @@ export async function loadPins(feeds, { max = 9, force = false } = {}) {
 
 /* ---------------- sign-in (your own Pinterest app) ---------------- */
 
-export const canSignIn = () => typeof chrome !== 'undefined' && !!chrome.identity?.launchWebAuthFlow;
-export const redirectUrl = () => (canSignIn() ? chrome.identity.getRedirectURL('pinterest') : '');
+// Pinterest's feeds and API need optional access to pinterest.com; sign-in also needs the optional
+// "identity" permission. Both are asked for from a click in the widget.
+const ORIGINS = ['https://www.pinterest.com/*', 'https://api.pinterest.com/*'];
+export const hasAccess = () => has({ origins: ORIGINS });
+export const askAccess = () => ask({ origins: ORIGINS });
+export const canSignIn = () => typeof chrome !== 'undefined' && !!chrome.runtime?.id && !!chrome.permissions;
+// The same address chrome.identity.getRedirectURL('pinterest') gives, known before "identity" is allowed.
+export const redirectUrl = () => (canSignIn() ? `https://${chrome.runtime.id}.chromiumapp.org/pinterest` : '');
 
 export async function getAuth() { return (await store.get(AUTH_KEY))[AUTH_KEY] || {}; }
 async function setAuth(a) { await store.set({ [AUTH_KEY]: a }); }
@@ -111,7 +118,8 @@ async function tokenRequest(auth, params) {
 
 /** Opens Pinterest's sign-in window. Returns the username. */
 export async function signIn(appId, secret) {
-  if (!canSignIn()) throw new Error('Sign-in works when BetterTab runs as a Chrome extension.');
+  if (!canSignIn()) throw new Error('Sign-in works when Ridgeline Tab runs as a Chrome extension.');
+  if (!(await ask({ permissions: ['identity'], origins: ORIGINS }))) throw new Error('Allow Ridgeline Tab to open Pinterest’s sign-in to continue.');
   appId = String(appId || '').trim();
   secret = String(secret || '').trim();
   if (!appId || !secret) throw new Error('Add your app’s ID and secret first.');

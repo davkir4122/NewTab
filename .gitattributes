@@ -1,4 +1,5 @@
-# Left out of release zips (git archive), so they don't land in people's BetterTab folders.
+# Left out of release zips (git archive), so they don't land in people's Ridgeline Tab folders.
 # They stay in the repository for anyone working on the code.
 tests/ export-ignore
+store/ export-ignore
 .gitattributes export-ignore
