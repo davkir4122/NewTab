@@ -55,3 +55,8 @@ Ridgeline Tab is built on [BetterTab](https://github.com/rahul-codes-insta/bette
 Rahul Codes, released under the MIT licence (see [LICENSE](LICENSE)). The 3D Wallpaper Engine
 uses Depth Anything V2 Small (Apache-2.0) and ONNX Runtime Web (MIT, see
 `vendor/ort/NOTICE.txt`).
+
+
+## Releasing
+
+Bump `version` in manifest.json, add a line to `WHATS_NEW` in js/app.js if the release has something users should know about, merge to main, then publish a GitHub release tagged `v<version>`. A workflow attaches `RidgelineTab.zip`, and every copy with *Tell me about new versions* on shows the update the next day.

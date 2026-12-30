@@ -2916,9 +2916,9 @@ async function runUpdate(rel, note, btn) {
 // After an update: a short confirmation on the next new tab.
 async function sayUpdated() {
   const v = (await store.get(JUST_UPDATED))[JUST_UPDATED];
-  if (!v) return;
+  if (!v) return false;
   store.remove(JUST_UPDATED);
-  if (v !== appVersion && v !== (await currentVersion())) return; // didn't take (e.g. not reloaded from that folder)
+  if (v !== appVersion && v !== (await currentVersion())) return false; // didn't take (e.g. not reloaded from that folder)
   const el = document.createElement('div');
   el.className = 'upd-note upd-done';
   el.setAttribute('role', 'status');
@@ -2927,6 +2927,33 @@ async function sayUpdated() {
   document.body.append(el);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
   setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 400); }, 5000);
+  return true;
+}
+
+// "What's new": a one-time tip the first time a version with something worth knowing opens.
+// Add a line here for each release that brings a feature people might not find on their own.
+const WHATS_NEW = {
+  '2.0.3': 'Switch modes from any tab: Alt+1 for your first mode, Alt+2 for the second, and so on (Option+number on a Mac). Change the keys at chrome://extensions/shortcuts.',
+};
+const WHATS_NEW_SEEN = 'whatsnew:seen';
+async function sayWhatsNew() {
+  const v = appVersion || (await currentVersion());
+  const text = WHATS_NEW[v];
+  if (!text) return;
+  if ((await store.get(WHATS_NEW_SEEN))[WHATS_NEW_SEEN] === v) return;
+  await store.set({ [WHATS_NEW_SEEN]: v });
+  const el = document.createElement('div');
+  el.className = 'upd-note upd-done whats-new';
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<div class="upd-top"><img class="upd-logo" src="assets/icon48.png" alt=""><div class="upd-titles"><span class="upd-kicker upd-ok">New in ${v}</span><span class="upd-ver"></span></div></div>`;
+  el.querySelector('.upd-ver').textContent = text;
+  el.title = 'Click to close';
+  el.style.cursor = 'pointer';
+  const close = () => { el.classList.remove('in'); setTimeout(() => el.remove(), 400); };
+  el.addEventListener('click', close);
+  document.body.append(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+  setTimeout(close, 12000);
 }
 
 async function boot() {
@@ -2963,7 +2990,7 @@ async function boot() {
   setTimeout(showClockFirst, 1500); // a wallpaper that never loads still gets its clock
   setTimeout(showWidgetsFirst, 1500); // and widgets show even if something above got stuck
   setTimeout(() => showUpdate(), 1500); // after the page has settled
-  setTimeout(() => sayUpdated(), 900);
+  setTimeout(async () => { const shown = await sayUpdated().catch(() => false); setTimeout(() => sayWhatsNew().catch(() => {}), shown ? 5600 : 0); }, 900);
 
   setTimeout(() => { booted = true; }, 600);
   // Notes opens from its tile, search or a folder via #notes.
