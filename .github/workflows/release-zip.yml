@@ -1,0 +1,27 @@
+# When a release is published, build RidgelineTab.zip (the extension without tests/ and store/)
+# and attach it. The in-app updater looks for exactly this file name on the latest release.
+name: Attach RidgelineTab.zip to release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - name: Check the version matches the tag
+        run: |
+          v=$(jq -r .version manifest.json)
+          t="${{ github.event.release.tag_name }}"
+          [ "v$v" = "$t" ] || [ "$v" = "$t" ] || { echo "manifest $v does not match tag $t"; exit 1; }
+          grep -q '^const TEST_BYPASS = false;' js/pro.js || { echo "TEST_BYPASS must be false"; exit 1; }
+      - name: Build zip
+        run: git ls-files | grep -v '^tests/\|^store/\|^\.github/\|^\.git' | zip -q RidgelineTab.zip -@
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" RidgelineTab.zip --clobber
