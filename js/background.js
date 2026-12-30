@@ -82,12 +82,61 @@ async function swapModeTabs(from, to, keepId, windowId) {
   const got = await chrome.storage.local.get(tabsKey(to));
   const bring = got[tabsKey(to)] || [];
   await chrome.storage.local.set({ [tabsKey(from)]: saved });
-  for (const t of bring) {
-    try { await chrome.tabs.create({ windowId, url: t.url, active: false }); } catch { /* a page Chrome won't reopen */ }
+  // From a keyboard shortcut there's no new tab page to stay on: show the tab that was in
+  // front when this mode was last left, or a new tab page when the mode has no tabs yet.
+  const focusOne = !keepId ? Math.max(0, bring.findIndex((t) => t.active)) : -1;
+  let opened = 0;
+  for (const [i, t] of bring.entries()) {
+    try { await chrome.tabs.create({ windowId, url: t.url, active: i === focusOne }); opened++; } catch { /* a page Chrome won't reopen */ }
   }
+  if (!keepId && !opened) await chrome.tabs.create({ windowId, active: true }).catch(() => {});
   if (away.length) await chrome.tabs.remove(away.map((t) => t.id)).catch(() => {});
-  return { saved: saved.length, opened: bring.length };
+  return { saved: saved.length, opened };
 }
+
+/* ---------------- Mode shortcuts (Alt+1 to Alt+5, anywhere in Chrome) ---------------- */
+//
+// chrome.commands works on any tab, not just the new tab page. If a Ridgeline Tab page is in
+// front it does the switch itself (with its animation); otherwise this worker switches the
+// saved mode and, with Separate tabs on, swaps the window's tabs.
+// Keep in step with SHARED_KEYS in app.js: these settings stay the same in every mode.
+const MODE_SHARED_KEYS = ['dayNight', 'dayWall', 'nightWall', 'dayStart', 'nightStart', 'syncOn', 'searchEngine', 'searchApps', 'searchNewTab', 'searchRemember', 'searchAnywhere', 'searchHints', 'modesOn', 'splitModes', 'separateTabs', 'showAdvanced', 'brandfetchId', 'weatherLoc', 'builtinClockTop', 'updateCheck'];
+
+async function switchModeByNumber(n) {
+  const st = (await chrome.storage.local.get('state')).state;
+  if (!st || !Array.isArray(st.profiles) || st.settings?.modesOn === false) return { skipped: true };
+  const target = st.profiles[n - 1];
+  if (!target) return { skipped: true };
+  // A Ridgeline Tab page that has focus handles it, the same as a click on its mode switch.
+  const handled = await chrome.runtime.sendMessage({ type: 'key-mode', id: target.id }).catch(() => null);
+  if (handled?.handled) return { byPage: true };
+  if (target.id === st.activeProfile) return { same: true };
+  const from = st.activeProfile, to = target.id;
+  if (st.settings.splitModes) {
+    st.modeSettings = st.modeSettings || {};
+    st.modeSettings[from] = { ...st.settings };
+    const next = st.modeSettings[to] ? { ...st.modeSettings[to] } : { ...st.settings };
+    for (const k of MODE_SHARED_KEYS) next[k] = st.settings[k];
+    st.settings = next;
+    st.settingsMode = to;
+  }
+  st.activeProfile = to;
+  await chrome.storage.local.set({ state: st });
+  if (st.settings.separateTabs === true) {
+    const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+    if (win) {
+      const job = swapping.then(() => swapModeTabs(from, to, null, win.id));
+      swapping = job.catch(() => {});
+      return job;
+    }
+  }
+  return { ok: true };
+}
+
+chrome.commands?.onCommand.addListener((cmd) => {
+  const m = /^mode-([1-5])$/.exec(cmd || '');
+  if (m) switchModeByNumber(Number(m[1])).catch(() => {});
+});
 
 /* ---------------- Focus: Pomodoro + site blocker ---------------- */
 //

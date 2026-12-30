@@ -13,7 +13,7 @@
 - A dock of your own apps (paste a link, the icon is found for you), Bar or Drawer style
 - One search box for your apps and the web (Google, Claude, ChatGPT, Perplexity and more)
 - Notes, To-do, Pomodoro, World clock, Calendar and other widgets
-- Chill and Work modes (up to 5), night mode. Switch modes from the keyboard: **Alt+1** for the first mode, **Alt+2** for the second, and so on (Option+number on a Mac)
+- Chill and Work modes (up to 5), night mode. Switch modes from the keyboard on any tab: **Alt+1** for the first mode, **Alt+2** for the second, and so on (Option+number on a Mac). Change the keys at chrome://extensions/shortcuts (Chrome sets up to four by default, so mode 5's key is yours to pick)
 
 ## Pro ($3 once, on up to 5 computers)
 
