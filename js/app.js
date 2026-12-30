@@ -372,6 +372,22 @@ function moveThumb(animate = true) {
 }
 
 const modesOn = () => state.settings.modesOn !== false;
+// Alt+number pressed anywhere in Chrome (manifest "commands"): the background worker asks
+// whichever Ridgeline Tab page has focus to switch, so the switch looks the same as a click.
+try {
+  chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+    if (msg?.type !== 'key-mode' || sender.id !== chrome.runtime.id || sender.tab) return false;
+    if (!state || !modesOn() || document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+    if (!state.profiles.some((p) => p.id === msg.id)) return false;
+    if (msg.id !== state.activeProfile) {
+      switchMode(msg.id);
+      requestAnimationFrame(() => moveThumb(false));
+    }
+    reply({ handled: true });
+    return false;
+  });
+} catch { /* previewed as a plain web page */ }
+
 // Keyboard: Alt+1 switches to the first mode, Alt+2 to the second, and so on (up to 5).
 // Reads e.code so it works on every keyboard layout, including Option+number on a Mac.
 document.addEventListener('keydown', (e) => {

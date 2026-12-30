@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ridgeline Tab",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "A calm new tab: a big clock tucked behind the mountains, your apps in a dock, search, notes and weather.",
   "minimum_chrome_version": "116",
   "background": {
@@ -33,5 +33,38 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
+  "commands": {
+    "mode-1": {
+      "description": "Switch to mode 1",
+      "suggested_key": {
+        "default": "Alt+1",
+        "mac": "Alt+1"
+      }
+    },
+    "mode-2": {
+      "description": "Switch to mode 2",
+      "suggested_key": {
+        "default": "Alt+2",
+        "mac": "Alt+2"
+      }
+    },
+    "mode-3": {
+      "description": "Switch to mode 3",
+      "suggested_key": {
+        "default": "Alt+3",
+        "mac": "Alt+3"
+      }
+    },
+    "mode-4": {
+      "description": "Switch to mode 4",
+      "suggested_key": {
+        "default": "Alt+4",
+        "mac": "Alt+4"
+      }
+    },
+    "mode-5": {
+      "description": "Switch to mode 5"
+    }
   }
 }
