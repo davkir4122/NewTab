@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ridgeline Tab",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "A calm new tab: a big clock tucked behind the mountains, your apps in a dock, search, notes and weather.",
   "minimum_chrome_version": "116",
   "background": {

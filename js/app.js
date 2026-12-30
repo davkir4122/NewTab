@@ -372,6 +372,21 @@ function moveThumb(animate = true) {
 }
 
 const modesOn = () => state.settings.modesOn !== false;
+// Keyboard: Alt+1 switches to the first mode, Alt+2 to the second, and so on (up to 5).
+// Reads e.code so it works on every keyboard layout, including Option+number on a Mac.
+document.addEventListener('keydown', (e) => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return;
+  const m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || '');
+  if (!m || !state || !modesOn()) return;
+  const target = state.profiles[Number(m[1]) - 1];
+  if (!target) return;
+  e.preventDefault();
+  if (target.id !== state.activeProfile) {
+    switchMode(target.id);
+    requestAnimationFrame(() => moveThumb(false));
+  }
+});
+
 // Per-mode switches: the search bar and Keep watching can be hidden in one mode and shown in another.
 const searchShown = () => profile().showSearch !== false;
 
@@ -379,11 +394,11 @@ function renderProfiles() {
   const nav = $('#profiles');
   nav.hidden = !modesOn();
   nav.innerHTML = '<span class="pill-thumb" aria-hidden="true"></span>';
-  for (const p of state.profiles) {
+  state.profiles.forEach((p, i) => {
     const b = document.createElement('button');
     b.innerHTML = (modeMeta(p.id)?.icon || EXTRA_MODE_ICON) + '<span></span>';
     b.querySelector('span').textContent = p.name;
-    b.title = `${p.name} mode`;
+    b.title = `${p.name} mode (Alt+${i + 1})`;
     b.dataset.mode = p.id;
     b.setAttribute('aria-pressed', String(p.id === state.activeProfile));
     b.addEventListener('click', () => {
@@ -398,7 +413,7 @@ function renderProfiles() {
       requestAnimationFrame(() => moveThumb(false));
     });
     nav.append(b);
-  }
+  });
   moveThumb(false);
   document.fonts?.ready.then(() => { moveThumb(false); fitTopbar(); }); // widths settle once Inter loads
   fitTopbar();
