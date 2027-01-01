@@ -509,9 +509,67 @@ function glideDockWidth(fromW) {
 // nothing is moved, so no tab can be lost.
 async function swapModeTabs(from, to) {
   try {
-    if (!(await has({ permissions: ['tabs'] }))) return;
-    chrome.runtime.sendMessage({ type: 'swap-mode-tabs', from, to }).catch(() => {});
+    if (!(await has({ permissions: ['tabs'] }))) { tabsNote('needs-access', to); return; }
+    const res = await chrome.runtime.sendMessage({ type: 'swap-mode-tabs', from, to });
+    if (res?.error) tabsNote(res.needsAccess ? 'needs-access' : 'failed', to);
+    else if (res && !res.opened) tabsNote('empty', to);
   } catch { /* not running as an extension */ }
+}
+
+// A small card in the corner that says what Separate tabs did (or why it didn't), so a mode
+// switch never leaves you guessing whether your tabs were meant to change.
+const SEP_HINT_SEEN = 'septabs:hinted';
+let tabsNoteEl = null;
+function tabsNote(kind, to) {
+  const name = state.profiles.find((p) => p.id === to)?.name || 'This mode';
+  const msgs = {
+    offer: ['Separate tabs', `Want each mode to keep its own tabs? Turn on Separate tabs, and switching modes puts your open tabs away and brings back the ones you left in the other mode.`, 'Turn on'],
+    'needs-access': ['Separate tabs is waiting', 'Chrome hasn\'t allowed Ridgeline Tab to read your tabs yet, so nothing was moved.', 'Allow'],
+    failed: ['Tabs not moved', 'A tab was still loading, so nothing was moved (no tab is ever lost). Switch again in a moment.', ''],
+    empty: [`${name} has no tabs yet`, `Your other tabs are put away. Tabs you open now stay with ${name}.`, ''],
+  };
+  const [title, text, btn] = msgs[kind];
+  tabsNoteEl?.remove();
+  const el = tabsNoteEl = document.createElement('div');
+  el.className = 'upd-note upd-done tabs-note';
+  el.setAttribute('role', 'status');
+  el.innerHTML = '<div class="upd-top"><img class="upd-logo" src="assets/icon48.png" alt=""><div class="upd-titles"><span class="upd-kicker upd-ok"></span><span class="upd-ver"></span></div></div>';
+  el.querySelector('.upd-kicker').textContent = title;
+  el.querySelector('.upd-ver').textContent = text;
+  const close = () => { el.classList.remove('in'); setTimeout(() => el.remove(), 400); };
+  if (btn) {
+    const row = document.createElement('div');
+    row.className = 'upd-btns';
+    const go = document.createElement('button');
+    go.type = 'button'; go.className = 'upd-btn primary'; go.textContent = btn;
+    const later = document.createElement('button');
+    later.type = 'button'; later.className = 'upd-btn'; later.textContent = 'Not now';
+    go.addEventListener('click', () => {
+      // Straight from the click, so Chrome shows its Allow prompt.
+      ask({ permissions: ['tabs'] }).then((ok) => {
+        if (ok) { state.settings.separateTabs = true; save(); if (sdlg.open) settingsUI.refresh(); }
+        close();
+      });
+    });
+    later.addEventListener('click', close);
+    row.append(go, later);
+    el.append(row);
+  } else {
+    el.title = 'Click to close';
+    el.style.cursor = 'pointer';
+    el.addEventListener('click', close);
+  }
+  document.body.append(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+  setTimeout(close, btn ? 15000 : 7000);
+}
+// With Separate tabs off, the first mode switch offers it once.
+async function offerSeparateTabs(to) {
+  try {
+    if ((await store.get(SEP_HINT_SEEN))[SEP_HINT_SEEN]) return;
+    await store.set({ [SEP_HINT_SEEN]: true });
+    tabsNote('offer', to);
+  } catch { /* preview */ }
 }
 
 async function switchMode(id) {
@@ -528,6 +586,7 @@ async function switchMode(id) {
   moveThumb(true);
   save();
   if (state.settings.separateTabs === true) swapModeTabs(prev, id);
+  else offerSeparateTabs(id);
   // Order: everything fades out, the new wallpaper starts blending in, then the apps
   // and widgets come back, and the clock (in the new mode's style) follows.
   const turn = ++switchTurn;
@@ -2933,6 +2992,7 @@ async function sayUpdated() {
 // "What's new": a one-time tip the first time a version with something worth knowing opens.
 // Add a line here for each release that brings a feature people might not find on their own.
 const WHATS_NEW = {
+  '2.0.4': 'Separate tabs now tells you what it did on each mode switch, and offers to turn itself on. Turn it on in Settings, Modes, Separate tabs, so each mode keeps its own tabs.',
   '2.0.3': 'Switch modes from any tab: Alt+1 for your first mode, Alt+2 for the second, and so on (Option+number on a Mac). Change the keys at chrome://extensions/shortcuts.',
 };
 const WHATS_NEW_SEEN = 'whatsnew:seen';
